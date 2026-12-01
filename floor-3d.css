@@ -72,14 +72,30 @@
 }
 #floor3dCanvas:active { cursor: grabbing; }
 #floor3dCanvas:focus-visible { outline: 2px solid #779747; outline-offset: -2px; }
-.floor-3d-projection, .floor-3d-camera {
+.floor-3d-key, .floor-3d-camera {
   position: absolute;
   background: rgb(255 255 255 / 96%);
   border: 1px solid var(--line);
   border-radius: 7px;
   box-shadow: var(--shadow-sm);
 }
-.floor-3d-projection { top: 10px; left: 10px; padding: 5px 8px; font-size: 10px; color: #3e5b63; pointer-events: none; }
+.floor-3d-key {
+  top: 10px;
+  left: 10px;
+  right: auto;
+  max-width: calc(100% - 20px);
+  padding: 5px 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 10px;
+  font-size: 10px;
+  color: #3e5b63;
+  pointer-events: none;
+}
+.floor-3d-feed, .floor-3d-switch { display: inline-flex; gap: 4px; align-items: center; }
+.floor-3d-feed::before, .floor-3d-switch::before { content: ""; width: 13px; border-top: 2px solid currentColor; }
+.floor-3d-switch::before { border-top-style: dashed; }
 .floor-3d-camera { bottom: 10px; right: 10px; display: flex; gap: 4px; padding: 4px; }
 .floor-3d-camera button[aria-pressed="true"] { background: var(--lime-soft); border-color: #a7bd7d; }
 .floor-3d-empty { position: absolute; inset: 0; display: grid; place-content: center; margin: 0; padding: 12px; color: var(--muted); pointer-events: none; }

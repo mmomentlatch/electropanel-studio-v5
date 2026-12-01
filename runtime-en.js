@@ -1689,8 +1689,121 @@
         id: room.id, name: room.name, kind: room.kind, rings: G.contours(room).map((ring) => ring.vertices),
         centre: G.centroid(room)
       })),
-      walls: wallSegments(rooms, plan), points, paths, circuits, errors: report.errors, unassigned: report.unassigned.length
+      walls: wallSegments(rooms, plan), points, paths, circuits, lighting: lightingLinks(points, paths),
+      errors: report.errors, unassigned: report.unassigned.length
     };
+  }
+
+  function lightingLinks(points, paths) {
+    const byDestination = new Map(paths.map((path) => [path.toId, path]));
+    const lights = new Map(points.filter((p) => p.type === "light").map((p) => [p.id, { feed: trace(p.id), controls: [] }]));
+    const cableIds = new Set([...lights.values()].flatMap((light) => light.feed.map((path) => path.id)));
+    for (const point of points) {
+      const light = lights.get(point.controlsId);
+      if (point.type !== "switch" || !light) continue;
+      const chain = trace(point.id);
+      if (!chain.length) continue;
+      light.controls.push(chain);
+      for (const path of chain) cableIds.add(path.id);
+    }
+    const pointIds = new Set(lights.keys());
+    for (const path of paths) {
+      if (!cableIds.has(path.id)) continue;
+      pointIds.add(path.fromId);
+      pointIds.add(path.toId);
+    }
+    return { lights, cableIds, pointIds };
+
+    function trace(id) {
+      const chain = [], seen = new Set();
+      while (byDestination.has(id) && !seen.has(id)) {
+        seen.add(id);
+        const path = byDestination.get(id);
+        chain.push(path);
+        id = path.fromId;
+      }
+      return chain.reverse();
+    }
+  }
+
+  /* Give cables on the same projected line room to breathe. The offsets are
+     pixels only. Each cable still begins and ends at its original terminal. */
+  function spreadPaths(polylines, spacing = 4.8) {
+    const directions = new Map();
+    const segments = polylines.map((points, cable) => {
+      const edges = [];
+      for (let i = 1; i < points.length; i++) {
+        const a = points[i-1], b = points[i], size = length(a,b);
+        if (size < .001) continue;
+        let ux = (b.x-a.x)/size, uy = (b.y-a.y)/size;
+        if (ux < -.0001 || (Math.abs(ux) <= .0001 && uy < 0)) { ux = -ux; uy = -uy; }
+        const nx = -uy, ny = ux;
+        const from = a.x*ux + a.y*uy, to = b.x*ux + b.y*uy;
+        const edge = { a, b, size, cable, nx, ny, line: a.x*nx + a.y*ny, lo: Math.min(from,to), hi: Math.max(from,to), offset: 0 };
+        edges.push(edge);
+        const key = Math.round(ux*5000) + ":" + Math.round(uy*5000);
+        if (!directions.has(key)) directions.set(key, []);
+        directions.get(key).push(edge);
+      }
+      return edges;
+    });
+
+    function assignLanes(run) {
+      const cables = [...new Set(run.map((edge) => edge.cable))].sort((a,b) => a-b);
+      if (cables.length <= 1) return;
+      const lanes = new Map(cables.map((cable,i) => [cable, (i-(cables.length-1)/2)*spacing]));
+      for (const edge of run) edge.offset = lanes.get(edge.cable);
+    }
+    function splitByOverlap(line) {
+      line.sort((a,b) => a.lo-b.lo);
+      let run = [], end = -Infinity;
+      for (const edge of line) {
+        if (run.length && edge.lo >= end-.25) {
+          assignLanes(run); run = []; end = -Infinity;
+        }
+        run.push(edge);
+        end = Math.max(end, edge.hi);
+      }
+      assignLanes(run);
+    }
+    for (const edges of directions.values()) {
+      edges.sort((a,b) => a.line-b.line);
+      let line = [];
+      for (const edge of edges) {
+        if (line.length && edge.line-line[0].line > 1.4) { splitByOverlap(line); line = []; }
+        line.push(edge);
+      }
+      splitByOverlap(line);
+    }
+
+    return segments.map((edges,i) => {
+      const points = polylines[i];
+      if (!edges.some((edge) => edge.offset)) return points;
+      const shifted = (edge, t) => ({
+        x: edge.a.x+(edge.b.x-edge.a.x)*t+edge.nx*edge.offset,
+        y: edge.a.y+(edge.b.y-edge.a.y)*t+edge.ny*edge.offset
+      });
+      const lead = (edge) => Math.min(.22, (Math.abs(edge.offset)+2)/edge.size);
+      const display = [points[0]];
+      const first = edges[0], last = edges.at(-1);
+      if (first.offset) display.push(shifted(first, lead(first)));
+      for (let j = 1; j < edges.length; j++) {
+        const a = edges[j-1], b = edges[j];
+        const end = shifted(a, 1), start = shifted(b, 0);
+        const det = a.nx*b.ny - a.ny*b.nx;
+        if (length(end,start) < .01) display.push(end);
+        else {
+          // Intersect adjacent lanes at a bend, with a short bevel at tight corners.
+          const along = Math.abs(det) > .1 ? ((end.y-start.y)*b.ny+(end.x-start.x)*b.nx)/det : Infinity;
+          const corner = { x: end.x+a.ny*along, y: end.y-a.nx*along };
+          const limit = Math.min(a.size*.4, b.size*.4, spacing+Math.abs(a.offset)+Math.abs(b.offset));
+          display.push(...(Math.abs(along) <= limit && length(corner,start) <= limit ? [corner] : [end,start]));
+        }
+      }
+      if (last.offset) display.push(shifted(last, 1-lead(last)));
+      display.push(points.at(-1));
+      return display;
+    });
   }
 
   function camera(bounds, width, height, azimuth, tilt, zoom) {
@@ -1714,14 +1827,14 @@
     };
   }
 
-  return { scene, camera, mix };
+  return { scene, camera, mix, spreadPaths };
 });
 
 ;
 /* floor-3d-drawing.js */
 /* Canvas projection used only while the 3D dialog is open. */
 const Floor3DDrawing = (() => {
-  const { camera, mix } = PanelFloor3D;
+  const { camera, mix, spreadPaths } = PanelFloor3D;
   const floorFills = { kitchen: "#e5eadb", bath: "#dce9ed", hall: "#e3e8ec", outdoor: "#dfeada" };
   const symbols = {
     panel: ["↯", "#234959"], socket: ["∥", "#236799"], light: ["×", "#af6b1d"],
@@ -1815,24 +1928,31 @@ const Floor3DDrawing = (() => {
         ctx.fillText(room.name.length > 23 ? room.name.slice(0,22) + "…" : room.name, p.x,p.y+8,maxWidth);
       }
     }
-    const paths = scene.paths.filter((path) => !state.circuit || path.circuitId === state.circuit)
+    const paths = scene.paths.filter((path) => (!state.circuit || path.circuitId === state.circuit) &&
+      (!state.lighting || scene.lighting.cableIds.has(path.id)))
       .map((path) => ({
         ...path,
         pixels: path.points.map(at),
         muted: Boolean(state.room && !path.roomIds.includes(state.room)),
-        chosen: path.toId === state.selected
-      })).sort((a,b) => Number(b.muted)-Number(a.muted) || Number(a.chosen)-Number(b.chosen));
+        chosen: path.toId === state.selected || state.highlight.has(path.id)
+      }));
+    const lanes = spreadPaths(paths.map(({ pixels }) => pixels));
+    paths.forEach((path, i) => { path.pixels = lanes[i]; });
+    paths.sort((a,b) => Number(b.muted)-Number(a.muted) || Number(a.chosen)-Number(b.chosen));
     ctx.lineCap = "round"; ctx.lineJoin = "round";
     for (const path of paths) {
       ctx.beginPath(); trace(ctx,path.pixels);
       ctx.globalAlpha = path.muted ? .25 : 1;
-      ctx.strokeStyle = "#f9fbfb"; ctx.lineWidth = 5; ctx.stroke();
-      ctx.strokeStyle = path.color; ctx.lineWidth = path.chosen ? 3.5 : 2.5; ctx.stroke();
+      ctx.setLineDash(path.kind === "switch" ? [5, 4] : []);
+      ctx.strokeStyle = "#f9fbfb"; ctx.lineWidth = path.chosen ? 4.6 : 3.6; ctx.stroke();
+      ctx.strokeStyle = path.color; ctx.lineWidth = path.chosen ? 3.1 : 2.15; ctx.stroke();
     }
+    ctx.setLineDash([]);
     ctx.globalAlpha = 1;
 
     const pins = scene.points.filter((point) => point.type === "panel" ||
-      ((!state.circuit || point.circuitId === state.circuit) && (!state.room || point.roomId === state.room)))
+      ((!state.circuit || point.circuitId === state.circuit) && (!state.room || point.roomId === state.room) &&
+        (!state.lighting || scene.lighting.pointIds.has(point.id))))
       .map((point) => ({ ...at(point), point })).sort((a,b) => a.depth-b.depth);
     const pinLabels = [];
     for (const pin of pins) {
@@ -6558,11 +6678,13 @@ function initFloor3D() {
   const canvas = $("#floor3dCanvas"), stage = $("#floor3dStage"), ctx = canvas.getContext("2d");
   const level = $("#floor3dLevel"), room = $("#floor3dRoom"), circuit = $("#floor3dCircuit");
   const pointPick = $("#floor3dPoint"), walls = $("#floor3dWalls"), labels = $("#floor3dLabels");
+  const lighting = $("#floor3dLighting");
   const pointDetails = $("#floor3dPointDetails"), status = $("#floor3dStatus");
   const takeoff = $("#floor3dTakeoff");
   const topButton = $("#floor3dTop"), projection = $("#floor3dProjection");
   const defaultAngle = { azimuth: -.52, tilt: .68 };
-  const state = { ...defaultAngle, zoom: 1, panX: 0, panY: 0, room: "", circuit: "", selected: "", walls: "cut", labels: true };
+  const state = { ...defaultAngle, zoom: 1, panX: 0, panY: 0, room: "", circuit: "", selected: "",
+    walls: "cut", labels: true, lighting: false, highlight: new Set() };
   let levels = [], scene = null, pins = [], frame = 0, gesture = null;
   if (!ctx || typeof dialog.showModal !== "function") {
     button.disabled = true;
@@ -6591,9 +6713,14 @@ function initFloor3D() {
       ...items.map(({ value, name }) => new Option(name, value)));
   }
   const identifiablePoints = () => scene.points.filter((point) => point.type === "panel" ||
-    ((!state.room || point.roomId === state.room) && (!state.circuit || point.circuitId === state.circuit)));
-  function renderPoint() {
-    const selected = scene.points.find((p) => p.id === state.selected);
+    ((!state.room || point.roomId === state.room) && (!state.circuit || point.circuitId === state.circuit) &&
+      (!state.lighting || scene.lighting.pointIds.has(point.id))));
+  function describeRoute(paths) {
+    const pointIds = [paths[0].fromId, ...paths.map((path) => path.toId)];
+    const names = pointIds.map((id) => scene.points.find((point) => point.id === id)?.label || id);
+    return names.join(" → ") + " (" + format(paths.reduce((sum, path) => sum + path.lengthM, 0)) + " m" + ")";
+  }
+  function renderPoint(selected, light) {
     if (!selected) {
       pointDetails.textContent = "Choose a point to see its height and connection.";
       return;
@@ -6601,23 +6728,29 @@ function initFloor3D() {
     const parts = [selected.roomName, selected.name, "Height " + format(selected.z) + " m"];
     const planCircuit = scene.circuits.find((c) => c.id === selected.circuitId);
     if (planCircuit) parts.push(planCircuit.label + " · " + planCircuit.name);
-    const path = scene.paths.find((leg) => leg.toId === selected.id);
-    if (path) {
-      const from = scene.points.find((p) => p.id === path.fromId);
-      const measure = format(path.lengthM) + " m";
-      parts.push(from ? from.label + " → " + selected.label + " · " + measure : measure);
+    if (light?.feed.length) parts.push("To light fixture" + " " + describeRoute(light.feed));
+    for (const chain of light?.controls || []) {
+      parts.push("To switch" + " " + describeRoute([chain.at(-1)]));
+    }
+    if (!light) {
+      const path = scene.paths.find((leg) => leg.toId === selected.id);
+      if (path) parts.push(describeRoute([path]));
     }
     pointDetails.textContent = parts.join(" · ");
   }
   const format = (value) => new Intl.NumberFormat(document.documentElement.lang, { maximumFractionDigits: 2 }).format(value);
   function selectPoint(id) {
+    const point = scene.points.find((item) => item.id === id);
+    const light = scene.lighting.lights.get(point?.type === "switch" ? point.controlsId : id);
     state.selected = id;
+    state.highlight = new Set(light ? [...light.feed, ...light.controls.flat()].map((path) => path.id) : []);
     pointPick.value = id;
-    renderPoint(); schedule();
+    renderPoint(point, light); schedule();
   }
   function updateFilters() {
     state.room = room.value;
     state.circuit = circuit.value;
+    state.lighting = lighting.checked;
     const points = identifiablePoints();
     fill(pointPick, points.map((p) => ({ value:p.id, name:p.label + " · " + p.name })), "Choose a point");
     selectPoint(points.some((p) => p.id === state.selected) ? state.selected : "");
@@ -6647,7 +6780,7 @@ function initFloor3D() {
     state.selected = "";
     fill(room, scene.rooms.map((r) => ({ value:r.id, name:r.name })), "All rooms");
     fill(circuit, scene.circuits.map((c) => ({ value:c.id, name:c.label + " · " + c.name })), "All circuits");
-    if (scene.circuits.some((c) => c.id === floorCircuitId)) circuit.value = floorCircuitId;
+    if (scene.circuits.some((c) => c.id === state.circuit)) circuit.value = state.circuit;
     updateFilters();
     $("#floor3dEmpty").classList.toggle("hidden", scene.rooms.length > 0);
     const pieces = ["Segments: " + scene.paths.length, "Points: " + scene.points.length];
@@ -6663,6 +6796,8 @@ function initFloor3D() {
       levels = F.buildingPlans(project);
       fill(level, levels.map((floor) => ({ value:floor.levelId || "main", name:levelName(floor) })));
       $("#floor3dLevelField").classList.toggle("hidden", levels.length < 2);
+      state.circuit = "";
+      lighting.checked = false;
       changeLevel(project.floorPlan);
       if (identifiablePoints().some((p) => p.id === floorSelectedId)) selectPoint(floorSelectedId);
       takeoff.innerHTML = takeoffSummaryMarkup(Cables.calculate(project));
@@ -6688,6 +6823,7 @@ function initFloor3D() {
   });
   room.addEventListener("change", updateFilters);
   circuit.addEventListener("change", updateFilters);
+  lighting.addEventListener("change", updateFilters);
   pointPick.addEventListener("change", () => selectPoint(pointPick.value));
   walls.addEventListener("change", () => { state.walls = walls.value; schedule(); });
   labels.addEventListener("change", () => { state.labels = labels.checked; schedule(); });

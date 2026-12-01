@@ -12,16 +12,16 @@
     <meta name="theme-color" content="#101a24" />
     <title>ElectroPanel Studio 5</title>
     <link rel="manifest" href="manifest.webmanifest" />
-    <link rel="stylesheet" href="styles.css?v=502" />
-    <link rel="stylesheet" href="wiring.css?v=502" />
-    <link rel="stylesheet" href="templates.css?v=502" />
-    <link rel="stylesheet" href="mechanical.css?v=502" />
-    <link rel="stylesheet" href="schematic.css?v=502" />
-    <link rel="stylesheet" href="floor-plan.css?v=502" />
-    <link rel="stylesheet" href="floor-3d.css?v=502" />
-    <link rel="stylesheet" href="buttons.css?v=502" />
-    <link rel="stylesheet" href="workspace-tools.css?v=502"/>
-    <link rel="stylesheet" href="language.css?v=502" />
+    <link rel="stylesheet" href="styles.css?v=503" />
+    <link rel="stylesheet" href="wiring.css?v=503" />
+    <link rel="stylesheet" href="templates.css?v=503" />
+    <link rel="stylesheet" href="mechanical.css?v=503" />
+    <link rel="stylesheet" href="schematic.css?v=503" />
+    <link rel="stylesheet" href="floor-plan.css?v=503" />
+    <link rel="stylesheet" href="floor-3d.css?v=503" />
+    <link rel="stylesheet" href="buttons.css?v=503" />
+    <link rel="stylesheet" href="workspace-tools.css?v=503"/>
+    <link rel="stylesheet" href="language.css?v=503" />
   </head>
   <body aria-busy="true">
     <p id="appLoading" role="status">Завантаження редактора…</p>
@@ -549,10 +549,15 @@
           <label class="field"><span>Коло</span><select id="floor3dCircuit"></select></label>
           <label class="field"><span>Стіни</span><select id="floor3dWalls"><option value="cut">Розріз</option><option value="glass">Прозорі</option><option value="none">Приховані</option></select></label>
           <label class="check-label"><input id="floor3dLabels" type="checkbox" checked /> Підписи</label>
+          <label class="check-label"><input id="floor3dLighting" type="checkbox" /> Лише освітлення</label>
         </div>
         <div class="floor-3d-stage" id="floor3dStage">
           <canvas id="floor3dCanvas" tabindex="0" aria-label="Просторова модель проводки" aria-describedby="floor3dHelp"></canvas>
-          <span class="floor-3d-projection" id="floor3dProjection"></span>
+          <div class="floor-3d-key">
+            <span id="floor3dProjection"></span>
+            <span class="floor-3d-feed">Живлення</span>
+            <span class="floor-3d-switch">До вимикача</span>
+          </div>
           <div class="floor-3d-camera" role="group" aria-label="Керування оглядом">
             <button class="icon-button" id="floor3dZoomOut" type="button" aria-label="Зменшити">−</button>
             <button class="icon-button" id="floor3dZoomIn" type="button" aria-label="Збільшити">+</button>
@@ -720,8 +725,8 @@
     <div class="toast-region" id="toastRegion" aria-live="polite"></div>
 
     <div class="modal-backdrop hidden" id="formDraftsModal"><section class="modal-card form-drafts-modal" role="dialog" aria-modal="true" aria-labelledby="formDraftsTitle"><button type="button" class="modal-close" data-close-modal aria-label="Закрити"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M6 18 18 6"/></svg></button><h2 id="formDraftsTitle">Незастосовані зміни</h2><p id="formDraftsStorage"></p><ul id="formDraftsList"></ul></section></div>
-<script defer src="language-data.js?v=502"></script>
-    <script defer src="language.js?v=502"></script>
-    <script defer src="boot.js?v=502"></script>
+<script defer src="language-data.js?v=503"></script>
+    <script defer src="language.js?v=503"></script>
+    <script defer src="boot.js?v=503"></script>
   </body>
 </html>
