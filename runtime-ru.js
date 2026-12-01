@@ -1593,34 +1593,89 @@
   const key = () => globalThis.crypto?.randomUUID?.() || `import-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const round = (n) => Math.round(n * 1000) / 1000;
 
-  function wallMask({ data, width, height }, metresPerPixel, threshold, gapM) {
-    const ink = new Uint8Array(width * height), walls = new Uint8Array(ink.length);
+  function scanRuns(mask, origin, step, length, tolerance, visit) {
+    let start = -1, end = -1;
+    for (let pos = 0; pos <= length; pos++) {
+      if (pos < length && mask[origin+pos*step]) {
+        if (start < 0) start = pos;
+        end = pos;
+      } else if (start >= 0 && (pos === length || pos-end > tolerance)) {
+        visit(start,end);
+        start = -1;
+      }
+    }
+  }
+  function scanLines(width, height, horizontal, visit) {
+    const count = horizontal ? height : width, length = horizontal ? width : height, step = horizontal ? 1 : width;
+    for (let i = 0; i < count; i++) visit(horizontal ? i*width : i,step,length);
+  }
+  function paintRun(mask, origin, step, start, end) {
+    for (let pos = start; pos <= end; pos++) mask[origin+pos*step] = 1;
+  }
+
+  function wallMasks({ data, width, height }, scale, threshold, gapM) {
+    const ink = new Uint8Array(width*height), bands = new Uint8Array(ink.length);
     for (let i = 0; i < ink.length; i++) {
       const j = i*4, alpha = data[j+3]/255;
       const brightness = 255 + alpha*((data[j]*.299 + data[j+1]*.587 + data[j+2]*.114)-255);
       ink[i] = brightness < threshold;
     }
-    const minRun = Math.max(5, Math.round(.26/metresPerPixel));
-    const maxGap = Math.min(Math.round(gapM/metresPerPixel), Math.round(Math.min(width, height)*.14));
-    function line(origin, step, length) {
-      let previous = null, start = -1, end = -1;
-      for (let pos = 0; pos <= length; pos++) {
-        if (pos < length && ink[origin+pos*step]) {
-          if (start < 0) start = pos;
-          end = pos;
-        } else if (start >= 0 && (pos === length || pos-end > 2)) {
-          if (end-start+1 >= minRun) {
-            const from = previous != null && start-previous-1 <= maxGap ? previous+1 : start;
-            for (let j = from; j <= end; j++) walls[origin+j*step] = 1;
-            previous = end;
+    const minRun = Math.max(5, Math.round(.26/scale));
+    const wallRun = Math.max(minRun, Math.round(.45/scale));
+    const minBand = Math.max(2, Math.ceil(.055/scale));
+    const minDoubleGap = Math.max(1, Math.ceil(.065/scale));
+    const maxDoubleGap = Math.round(.28/scale);
+    const maxGap = Math.min(Math.round(gapM/scale), Math.round(Math.min(width,height)*.14));
+    const directions = [true,false];
+    for (const horizontal of directions) {
+      const strokes = new Uint32Array(ink.length), runs = [null];
+      scanLines(width,height,horizontal,(origin,step,length) => {
+        scanRuns(ink,origin,step,length,2,(start,end) => {
+          if (end-start+1 < wallRun) return;
+          const id = runs.push({ start,end })-1;
+          for (let pos = start; pos <= end; pos++) strokes[origin+pos*step] = id;
+        });
+      });
+      // Sample across the strokes. A solid band or two parallel faces within
+      // wall thickness are much stronger evidence than a single drawn outline.
+      scanLines(width,height,!horizontal,(origin,step,length) => {
+        let previous = null;
+        scanRuns(strokes,origin,step,length,0,(start,end) => {
+          if (end-start+1 >= minBand) paintRun(bands,origin,step,start,end);
+          if (previous && start-previous.end-1 >= minDoubleGap && start-previous.end-1 <= maxDoubleGap) {
+            const a = runs[strokes[origin+previous.end*step]], b = runs[strokes[origin+start*step]];
+            const overlap = Math.min(a.end,b.end)-Math.max(a.start,b.start)+1;
+            if (overlap >= .68*Math.max(a.end-a.start+1,b.end-b.start+1)) {
+              paintRun(bands,origin,step,previous.start,end);
+            }
           }
-          start = -1; end = -1;
-        }
-      }
+          previous = { start,end };
+        });
+      });
     }
-    for (let y = 0; y < height; y++) line(y*width, 1, width);
-    for (let x = 0; x < width; x++) line(x, width, height);
-    return walls;
+    const structure = bands.slice(), all = new Uint8Array(ink.length);
+    for (const horizontal of directions) {
+      scanLines(width,height,horizontal,(origin,step,length) => {
+        let last = -Infinity;
+        scanRuns(ink,origin,step,length,2,(start,end) => {
+          if (end-start+1 < minRun) return;
+          // A thin partition can still join two established walls.
+          if (bands[origin+start*step] && bands[origin+end*step]) paintRun(structure,origin,step,start,end);
+          paintRun(all,origin,step,start-last-1 <= maxGap ? last+1 : start,end);
+          last = end;
+        });
+      });
+    }
+    const joined = structure.slice();
+    for (const horizontal of directions) scanLines(width,height,horizontal,(origin,step,length) => {
+      let last = -Infinity;
+      scanRuns(structure,origin,step,length,0,(start,end) => {
+        if (end-start+1 < minRun) return;
+        if (start-last-1 <= maxGap) paintRun(joined,origin,step,last+1,start-1);
+        last = end;
+      });
+    });
+    return { structure:joined, strokes:all };
   }
 
   function enclosures(walls, width, height, scale) {
@@ -1716,10 +1771,8 @@
     return rings.sort((a,b) => b.area-a.area)[0];
   }
 
-  function recognize(image, scale, { threshold = 165, gapM = .95 } = {}) {
-    const { width, height } = image;
-    if (!Number.isFinite(scale) || scale <= 0 || width < 8 || height < 8) return [];
-    const { labels, rooms } = enclosures(wallMask(image,scale,threshold,gapM), width,height,scale);
+  function roomOutlines(walls, width, height, scale) {
+    const { labels, rooms } = enclosures(walls,width,height,scale);
     if (!rooms.size) return [];
     const { xs, ys } = wallAxes(labels,rooms,width,height,scale), cols = xs.length-1, rows = ys.length-1;
     if (cols < 1 || rows < 1) return [];
@@ -1735,22 +1788,65 @@
       const winner = [...votes].find(([, count]) => count >= 5);
       if (winner) cells[row*cols+col] = winner[0];
     }
-    const candidates = [...new Set(cells)].filter(Boolean).map((id) => outline(cells,id,cols,rows,xs,ys)).filter(Boolean)
+    return [...new Set(cells)].filter(Boolean).map((id) => outline(cells,id,cols,rows,xs,ys)).filter(Boolean)
       .filter(({ vertices, area }) => area*scale*scale >= .55 && vertices.length <= 48 &&
         vertices.every((a,i) => {
           const b = vertices[(i+1)%vertices.length];
           return Math.hypot(b.x-a.x,b.y-a.y)*scale >= .151;
         }));
-    // Ignore the frame around a sheet and enclosed furniture marks.
-    for (const room of candidates) room.walls = room.vertices.map(() => ({}));
-    const contains = (outer, inner) => outer.area > inner.area &&
-      inner.vertices.every((point) => G.contains(outer,point,false));
-    const enclosed = (room) => candidates.filter((other) => contains(room,other));
+  }
+
+  const encloses = (outer, inner) => outer.area > inner.area &&
+    inner.vertices.every((point) => G.contains(outer,point,false));
+
+  function floorInteriors(candidates, walls, width, height, scale, wallBands = walls) {
+    for (const [id,room] of candidates.entries()) {
+      room.id = id;
+      room.walls = room.vertices.map(() => ({}));
+    }
+    const inside = candidates.map((outer) => new Set(candidates
+      .filter((inner) => encloses(outer,inner))
+      .map((inner) => inner.id)));
+    // An enclosed table stays furniture regardless of its area. Treat a larger
+    // outline as a drawing frame only when it encloses rooms sharing an actual wall.
+    const connected = inside.some((items) => items.size >= 2) ?
+      G.sharedWalls({ rooms:candidates, wallThicknessM:.21/scale }).filter((pair) => {
+        if (pair.lengthM*scale < .55) return false;
+        return [.25,.5,.75].filter((t) => {
+          const x = Math.floor(((pair.from.x+pair.oppositeFrom.x)*(1-t)+(pair.to.x+pair.oppositeTo.x)*t)/2);
+          const y = Math.floor(((pair.from.y+pair.oppositeFrom.y)*(1-t)+(pair.to.y+pair.oppositeTo.y)*t)/2);
+          const index = y*width+x;
+          return wallBands[index] || walls[index];
+        }).length >= 2;
+      }) : [];
     const interiors = candidates.filter((room) => {
-      const inside = enclosed(room);
-      return inside.reduce((sum, inner) => sum+inner.area, 0) < room.area*.22;
+      const border = G.bounds(room.vertices);
+      if (room.vertices.length !== 4 || border.widthM < width*.8 || border.depthM < height*.8) return true;
+      const linked = connected.filter((pair) => inside[room.id].has(pair.roomId) && inside[room.id].has(pair.otherId));
+      if (!linked.length) return true;
+      const roomsByWall = new Set(linked.flatMap((pair) => [pair.roomId,pair.otherId]));
+      const footprint = G.bounds([...roomsByWall].flatMap((id) => candidates[id].vertices));
+      return footprint.widthM < border.widthM*.72 || footprint.depthM < border.depthM*.72;
     });
-    return interiors.filter((room) => !interiors.some((outer) => contains(outer,room)))
+    return interiors.filter((room) => !interiors.some((outer) => inside[outer.id].has(room.id)));
+  }
+
+  function recognize(image, scale, { threshold = 165, gapM = .95 } = {}) {
+    const { width, height } = image;
+    if (!Number.isFinite(scale) || scale <= 0 || width < 8 || height < 8) return [];
+    const { structure, strokes } = wallMasks(image,scale,threshold,gapM);
+    const structural = floorInteriors(roomOutlines(structure,width,height,scale),structure,width,height,scale);
+    const outline = floorInteriors(roomOutlines(strokes,width,height,scale),strokes,width,height,scale,structure);
+    const areaOf = (rooms) => rooms.reduce((sum,room) => sum+room.area,0);
+    // Thin hand drawings sometimes have no wall bands at all. Fall back to
+    // their connected outlines, also retaining rooms missed by a partial band mask.
+    const outerOnly = structural.length && outline.some((room) => {
+      if (!structural.every((inner) => encloses(room,inner))) return false;
+      const bounds = G.bounds(room.vertices), footprint = G.bounds(structural.flatMap((inner) => inner.vertices));
+      return structural.length === 1 || footprint.widthM < bounds.widthM*.8 || footprint.depthM < bounds.depthM*.8;
+    });
+    const rooms = structural.length && !outerOnly && areaOf(structural) >= .8*areaOf(outline) ? structural : outline;
+    return rooms
       .sort((a,b) => a.vertices[0].y-b.vertices[0].y || a.vertices[0].x-b.vertices[0].x)
       .map(({ vertices, area }) => ({ vertices, areaM2: area*scale*scale }));
   }
