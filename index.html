@@ -12,16 +12,16 @@
     <meta name="theme-color" content="#101a24" />
     <title>ElectroPanel Studio 5</title>
     <link rel="manifest" href="manifest.webmanifest" />
-    <link rel="stylesheet" href="styles.css?v=503" />
-    <link rel="stylesheet" href="wiring.css?v=503" />
-    <link rel="stylesheet" href="templates.css?v=503" />
-    <link rel="stylesheet" href="mechanical.css?v=503" />
-    <link rel="stylesheet" href="schematic.css?v=503" />
-    <link rel="stylesheet" href="floor-plan.css?v=503" />
-    <link rel="stylesheet" href="floor-3d.css?v=503" />
-    <link rel="stylesheet" href="buttons.css?v=503" />
-    <link rel="stylesheet" href="workspace-tools.css?v=503"/>
-    <link rel="stylesheet" href="language.css?v=503" />
+    <link rel="stylesheet" href="styles.css?v=504" />
+    <link rel="stylesheet" href="wiring.css?v=504" />
+    <link rel="stylesheet" href="templates.css?v=504" />
+    <link rel="stylesheet" href="mechanical.css?v=504" />
+    <link rel="stylesheet" href="schematic.css?v=504" />
+    <link rel="stylesheet" href="floor-plan.css?v=504" />
+    <link rel="stylesheet" href="floor-3d.css?v=504" />
+    <link rel="stylesheet" href="buttons.css?v=504" />
+    <link rel="stylesheet" href="workspace-tools.css?v=504"/>
+    <link rel="stylesheet" href="language.css?v=504" />
   </head>
   <body aria-busy="true">
     <p id="appLoading" role="status">Завантаження редактора…</p>
@@ -239,7 +239,7 @@
 
           <div class="view-container" id="floorView" data-view-panel="floor">
             <h2 class="floor-view-title">План приміщень</h2>
-            <div class="document-toolbar floor-toolbar"><div class="floor-main-tools"><div class="floor-edit-modes" role="group" aria-label="Режим редагування плану"><button type="button" id="floorPointsMode" aria-pressed="true">Електричні точки</button><button type="button" id="floorGeometryMode" aria-pressed="false">Стіни й кімнати</button><button type="button" id="floor3dButton" class="floor-3d-launch" aria-haspopup="dialog" aria-controls="floor3dDialog">3D-огляд</button><button type="button" id="floorCircuitsMode" aria-pressed="false">Кола</button><button type="button" id="floorToolsToggle" aria-expanded="false" aria-controls="floorToolsPanel">Параметри</button></div><select id="storeyPick" class="hidden" aria-label="Поверх"></select><div class="floor-zoom"><button type="button" id="floorPanMode" aria-pressed="false" title="Переміщення полотна перетягуванням">Рука</button><button type="button" id="floorZoomOut" aria-label="Зменшити план"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14"/></svg></button><output id="floorZoomValue">100%</output><button type="button" id="floorZoomIn" aria-label="Збільшити план"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg></button><button type="button" id="floorFitButton">Вмістити</button></div></div><div class="document-actions"><button class="button generation-button" type="button" id="generatePanelFromPlan">Перезібрати щит за планом</button><button class="button ghost floor-connect-command" type="button" id="floorConnectMode" aria-pressed="false">З’єднати</button><button class="button ghost" id="floorUndoButton" type="button"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m9 7-5 5 5 5M5 12h8a6 6 0 0 1 6 6"/></svg> <span class="button-label">Назад</span></button><button class="button ghost" id="floorRedoButton" type="button"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 7 5 5-5 5m4-5h-8a6 6 0 0 0-6 6"/></svg> <span class="button-label">Повторити</span></button><details class="floor-export-menu"><summary>Експорт</summary><div class="floor-export-options"><button class="button ghost" id="floorCsvButton" type="button">Кабелі CSV</button><button class="button ghost" id="floorSvgButton" type="button">План SVG</button><button class="button ghost" id="floorPrintButton" type="button">Друк / PDF</button></div></details></div></div>
+            <div class="document-toolbar floor-toolbar"><div class="floor-main-tools"><div class="floor-edit-modes" role="group" aria-label="Режим редагування плану"><button type="button" id="floorPointsMode" aria-pressed="true">Електричні точки</button><button type="button" id="floorGeometryMode" aria-pressed="false">Стіни й кімнати</button><button type="button" id="floor3dButton" class="floor-3d-launch" aria-haspopup="dialog" aria-controls="floor3dDialog">3D-огляд</button><button type="button" id="floorCircuitsMode" aria-pressed="false">Кола</button><button type="button" id="floorToolsToggle" aria-expanded="false" aria-controls="floorToolsPanel">Параметри</button></div><select id="storeyPick" class="hidden" aria-label="Поверх"></select><div class="floor-zoom"><button type="button" id="floorPanMode" aria-pressed="false" title="Переміщення полотна перетягуванням">Рука</button><button type="button" id="floorZoomOut" aria-label="Зменшити план"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14"/></svg></button><output id="floorZoomValue">100%</output><button type="button" id="floorZoomIn" aria-label="Збільшити план"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg></button><button type="button" id="floorFitButton">Вмістити</button></div></div><div class="document-actions"><button class="button ghost" id="floorImportButton" type="button" aria-haspopup="dialog" aria-controls="floorImportDialog">Імпорт плану</button><button class="button generation-button" type="button" id="generatePanelFromPlan">Перезібрати щит за планом</button><button class="button ghost floor-connect-command" type="button" id="floorConnectMode" aria-pressed="false">З’єднати</button><button class="button ghost" id="floorUndoButton" type="button"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m9 7-5 5 5 5M5 12h8a6 6 0 0 1 6 6"/></svg> <span class="button-label">Назад</span></button><button class="button ghost" id="floorRedoButton" type="button"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 7 5 5-5 5m4-5h-8a6 6 0 0 0-6 6"/></svg> <span class="button-label">Повторити</span></button><details class="floor-export-menu"><summary>Експорт</summary><div class="floor-export-options"><button class="button ghost" id="floorCsvButton" type="button">Кабелі CSV</button><button class="button ghost" id="floorSvgButton" type="button">План SVG</button><button class="button ghost" id="floorPrintButton" type="button">Друк / PDF</button></div></details></div></div>
             <div class="floor-workspace">
 
               <div class="floor-stage"><div class="floor-canvas-card">
@@ -537,6 +537,44 @@
       </main>
     </div>
 
+    <dialog id="floorImportDialog" class="floor-import-dialog" aria-labelledby="floorImportTitle">
+      <header class="floor-3d-header">
+        <h2 id="floorImportTitle">Імпорт плану приміщень</h2>
+        <button id="floorImportClose" class="icon-button" type="button" aria-label="Закрити"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+      </header>
+      <div class="floor-import-body">
+        <div class="floor-import-controls">
+          <label class="floor-import-file">
+            <input id="floorImportFile" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf,image/png,image/jpeg,image/webp,application/pdf" aria-describedby="floorImportFileInfo" autofocus />
+            <span class="button ghost">Вибрати файл</span>
+            <span id="floorImportFileInfo">PNG, JPG, WebP або PDF</span>
+          </label>
+          <label id="floorImportPageField" class="field hidden"><span>Сторінка PDF</span><input id="floorImportPage" type="number" min="1" step="1" value="1" /></label>
+        </div>
+        <div id="floorImportSetup" class="floor-import-options hidden">
+          <div class="floor-import-controls">
+            <button class="button ghost" type="button" id="floorImportMeasure" aria-pressed="false">Позначити відрізок</button>
+            <label class="field"><span>Довжина відрізка, м</span><input type="number" id="floorImportMetres" min="0.2" max="100" step="any" inputmode="decimal" /></label>
+            <label class="field"><span>Поріг ліній</span><select id="floorImportInk"><option value="115">Темні</option><option value="165" selected>Звичайні</option><option value="210">Бліді</option></select></label>
+            <label class="check-label"><input type="checkbox" id="floorImportGaps" checked /> Закрити розриви до 0,95 м</label>
+            <button class="button primary" type="button" id="floorImportDetect" disabled>Розпізнати кімнати</button>
+          </div>
+        </div>
+        <div id="floorImportPreview" class="floor-import-preview hidden">
+          <canvas id="floorImportCanvas" tabindex="0" aria-label="Креслення для калібрування та обведення кімнат" aria-describedby="floorImportStatus"></canvas>
+        </div>
+        <output id="floorImportStatus" role="status"></output>
+        <div class="floor-import-controls">
+          <button class="button ghost" type="button" id="floorImportTrace" disabled>Обвести кімнату</button>
+          <button class="button ghost hidden" type="button" id="floorImportCancelTrace">Скасувати контур</button>
+        </div>
+        <div id="floorImportRooms" class="floor-import-rooms hidden" aria-label="Кімнати для імпорту"></div>
+      </div>
+      <footer class="floor-import-footer">
+        <small id="floorImportReplace" class="hidden">Імпорт замінить кімнати й точки поточного поверху. «Назад» поверне попередній план.</small>
+        <button class="button primary" id="floorImportApply" type="button" disabled>Застосувати план</button>
+      </footer>
+    </dialog>
     <dialog id="floor3dDialog" class="floor-3d-dialog" aria-labelledby="floor3dTitle">
       <div class="floor-3d-layout">
         <header class="floor-3d-header">
@@ -725,8 +763,8 @@
     <div class="toast-region" id="toastRegion" aria-live="polite"></div>
 
     <div class="modal-backdrop hidden" id="formDraftsModal"><section class="modal-card form-drafts-modal" role="dialog" aria-modal="true" aria-labelledby="formDraftsTitle"><button type="button" class="modal-close" data-close-modal aria-label="Закрити"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M6 18 18 6"/></svg></button><h2 id="formDraftsTitle">Незастосовані зміни</h2><p id="formDraftsStorage"></p><ul id="formDraftsList"></ul></section></div>
-<script defer src="language-data.js?v=503"></script>
-    <script defer src="language.js?v=503"></script>
-    <script defer src="boot.js?v=503"></script>
+<script defer src="language-data.js?v=504"></script>
+    <script defer src="language.js?v=504"></script>
+    <script defer src="boot.js?v=504"></script>
   </body>
 </html>

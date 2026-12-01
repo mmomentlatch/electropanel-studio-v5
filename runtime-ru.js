@@ -1580,6 +1580,207 @@
 });
 
 ;
+/* floor-import.js */
+/* Recognize editable room contours from aligned floor-plan drawings. */
+(function (root, factory) {
+  const node = typeof module === "object" && module.exports;
+  const api = factory(node ? require("./floor-geometry.js") : root.PanelFloorGeometry,
+    node ? require("./floor-plan.js") : root.PanelFloorPlan);
+  if (node) module.exports = api;
+  else root.PanelFloorImport = api;
+})(globalThis, function (G, F) {
+  "use strict";
+  const key = () => globalThis.crypto?.randomUUID?.() || `import-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const round = (n) => Math.round(n * 1000) / 1000;
+
+  function wallMask({ data, width, height }, metresPerPixel, threshold, gapM) {
+    const ink = new Uint8Array(width * height), walls = new Uint8Array(ink.length);
+    for (let i = 0; i < ink.length; i++) {
+      const j = i*4, alpha = data[j+3]/255;
+      const brightness = 255 + alpha*((data[j]*.299 + data[j+1]*.587 + data[j+2]*.114)-255);
+      ink[i] = brightness < threshold;
+    }
+    const minRun = Math.max(5, Math.round(.26/metresPerPixel));
+    const maxGap = Math.min(Math.round(gapM/metresPerPixel), Math.round(Math.min(width, height)*.14));
+    function line(origin, step, length) {
+      let previous = null, start = -1, end = -1;
+      for (let pos = 0; pos <= length; pos++) {
+        if (pos < length && ink[origin+pos*step]) {
+          if (start < 0) start = pos;
+          end = pos;
+        } else if (start >= 0 && (pos === length || pos-end > 2)) {
+          if (end-start+1 >= minRun) {
+            const from = previous != null && start-previous-1 <= maxGap ? previous+1 : start;
+            for (let j = from; j <= end; j++) walls[origin+j*step] = 1;
+            previous = end;
+          }
+          start = -1; end = -1;
+        }
+      }
+    }
+    for (let y = 0; y < height; y++) line(y*width, 1, width);
+    for (let x = 0; x < width; x++) line(x, width, height);
+    return walls;
+  }
+
+  function enclosures(walls, width, height, scale) {
+    const labels = new Int32Array(walls.length), queue = new Int32Array(walls.length);
+    const rooms = [];
+    let serial = 0;
+    for (let i = 0; i < walls.length; i++) {
+      if (walls[i] || labels[i]) continue;
+      const id = ++serial;
+      let front = 0, count = 1, left = width, right = 0, top = height, bottom = 0;
+      labels[i] = id; queue[0] = i;
+      const visit = (j) => {
+        if (!walls[j] && !labels[j]) { labels[j] = id; queue[count++] = j; }
+      };
+      while (front < count) {
+        const pos = queue[front++], x = pos % width, y = (pos-x)/width;
+        left = Math.min(left,x); right = Math.max(right,x); top = Math.min(top,y); bottom = Math.max(bottom,y);
+        if (x > 0) visit(pos-1);
+        if (x+1 < width) visit(pos+1);
+        if (y > 0) visit(pos-width);
+        if (y+1 < height) visit(pos+width);
+      }
+      if (left > 0 && right+1 < width && top > 0 && bottom+1 < height &&
+          (right-left+1)*scale >= .55 && (bottom-top+1)*scale >= .55 && count*scale*scale >= .55) rooms.push({ id,count });
+    }
+    rooms.sort((a,b) => b.count-a.count);
+    return { labels, rooms:new Set(rooms.slice(0,48).map(({ id }) => id)) };
+  }
+
+  function wallAxes(labels, rooms, width, height, scale) {
+    const xVotes = new Uint32Array(width+1), yVotes = new Uint32Array(height+1);
+    for (let y = 1; y < height-1; y++) for (let x = 1; x < width-1; x++) {
+      const i = y*width+x, id = labels[i];
+      if (!rooms.has(id)) continue;
+      if (labels[i-1] !== id) xVotes[x]++;
+      if (labels[i+1] !== id) xVotes[x+1]++;
+      if (labels[i-width] !== id) yVotes[y]++;
+      if (labels[i+width] !== id) yVotes[y+1]++;
+    }
+    const minSupport = Math.max(5, Math.round(.22/scale)), minSpacing = Math.max(1,.055/scale);
+    function axes(votes) {
+      const candidates = [];
+      for (let i = 1; i < votes.length-1; i++) if (votes[i] >= minSupport) candidates.push(i);
+      candidates.sort((a,b) => votes[b]-votes[a]);
+      const selected = [];
+      for (const i of candidates) {
+        if (selected.length >= 96) break;
+        if (selected.every((other) => Math.abs(other-i) >= minSpacing)) selected.push(i);
+      }
+      return selected.sort((a,b) => a-b);
+    }
+    return { xs: axes(xVotes), ys: axes(yVotes) };
+  }
+
+  function outline(cells, id, cols, rows, xs, ys) {
+    const stride = cols+1, edges = new Map();
+    function add(from, to, dir) {
+      if (!edges.has(from)) edges.set(from, []);
+      edges.get(from).push({ from, to, dir });
+    }
+    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+      const i = y*cols+x;
+      if (cells[i] !== id) continue;
+      const a = y*stride+x, b = a+1, d = a+stride, c = d+1;
+      if (!y || cells[i-cols] !== id) add(a,b,0);
+      if (x+1 === cols || cells[i+1] !== id) add(b,c,1);
+      if (y+1 === rows || cells[i+cols] !== id) add(c,d,2);
+      if (!x || cells[i-1] !== id) add(d,a,3);
+    }
+    const point = (i) => ({ x:xs[i%stride], y:ys[Math.floor(i/stride)] });
+    const rings = [];
+    const turning = [1,0,3,2]; // Prefer a right turn where two pixel regions meet diagonally.
+    for (const outgoing of edges.values()) for (const start of outgoing) {
+      if (start.used) continue;
+      const loop = [];
+      let edge = start;
+      do {
+        loop.push(edge); edge.used = true;
+        const next = edges.get(edge.to);
+        const sameDirection = (delta) => next?.find((candidate) =>
+          (!candidate.used || candidate === start) && candidate.dir === (edge.dir+delta)%4);
+        edge = turning.map(sameDirection).find(Boolean);
+      } while (edge && edge !== start);
+      if (edge === start) {
+        const vertices = loop.filter((current,i) => current.dir !== loop[(i+loop.length-1)%loop.length].dir).map((current) => point(current.from));
+        const area = vertices.reduce((sum,a,i) => {
+          const b = vertices[(i+1)%vertices.length];
+          return sum + a.x*b.y-a.y*b.x;
+        },0)/2;
+        if (area > 0) rings.push({ vertices, area });
+      }
+    }
+    return rings.sort((a,b) => b.area-a.area)[0];
+  }
+
+  function recognize(image, scale, { threshold = 165, gapM = .95 } = {}) {
+    const { width, height } = image;
+    if (!Number.isFinite(scale) || scale <= 0 || width < 8 || height < 8) return [];
+    const { labels, rooms } = enclosures(wallMask(image,scale,threshold,gapM), width,height,scale);
+    if (!rooms.size) return [];
+    const { xs, ys } = wallAxes(labels,rooms,width,height,scale), cols = xs.length-1, rows = ys.length-1;
+    if (cols < 1 || rows < 1) return [];
+    const cells = new Int32Array(cols*rows);
+    for (let row = 0; row < rows; row++) for (let col = 0; col < cols; col++) {
+      const votes = new Map();
+      for (const v of [.2,.5,.8]) for (const u of [.2,.5,.8]) {
+        const x = Math.floor(xs[col]+(xs[col+1]-xs[col])*u);
+        const y = Math.floor(ys[row]+(ys[row+1]-ys[row])*v);
+        const id = labels[y*width+x];
+        if (rooms.has(id)) votes.set(id,(votes.get(id) || 0)+1);
+      }
+      const winner = [...votes].find(([, count]) => count >= 5);
+      if (winner) cells[row*cols+col] = winner[0];
+    }
+    const candidates = [...new Set(cells)].filter(Boolean).map((id) => outline(cells,id,cols,rows,xs,ys)).filter(Boolean)
+      .filter(({ vertices, area }) => area*scale*scale >= .55 && vertices.length <= 48 &&
+        vertices.every((a,i) => {
+          const b = vertices[(i+1)%vertices.length];
+          return Math.hypot(b.x-a.x,b.y-a.y)*scale >= .151;
+        }));
+    // Ignore the frame around a sheet and enclosed furniture marks.
+    for (const room of candidates) room.walls = room.vertices.map(() => ({}));
+    const contains = (outer, inner) => outer.area > inner.area &&
+      inner.vertices.every((point) => G.contains(outer,point,false));
+    const enclosed = (room) => candidates.filter((other) => contains(room,other));
+    const interiors = candidates.filter((room) => {
+      const inside = enclosed(room);
+      return inside.reduce((sum, inner) => sum+inner.area, 0) < room.area*.22;
+    });
+    return interiors.filter((room) => !interiors.some((outer) => contains(outer,room)))
+      .sort((a,b) => a.vertices[0].y-b.vertices[0].y || a.vertices[0].x-b.vertices[0].x)
+      .map(({ vertices, area }) => ({ vertices, areaM2: area*scale*scale }));
+  }
+
+  function toPlan(base, proposals, scale) {
+    if (!proposals.length || proposals.length > 24) throw new Error("Выберите от 1 до 24 комнат.");
+    const points = proposals.flatMap((room) => room.vertices);
+    const x0 = Math.min(...points.map((p) => p.x)), y0 = Math.min(...points.map((p) => p.y));
+    const rooms = proposals.map(({ vertices }, i) => ({
+      id: key(), kind: "room", row: "bottom", order: i, name: "Комната" + " " + (i+1), routeLevelM: 0,
+      vertices: vertices.map((p) => ({ x: round((p.x-x0)*scale), y: round((p.y-y0)*scale) })),
+      walls: vertices.map(() => ({ id: key(), removed: false, doorU: null, windowU: null }))
+    }));
+    const next = { ...base, name: "Импортированный план", geometryMode: "free", geometryConfirmed: false, rooms, points: [] };
+    G.normalize(next);
+    const gaps = G.sharedWalls({ ...next, wallThicknessM:.30 }).filter((pair) => pair.gap > .005 && pair.lengthM >= .6);
+    if (gaps.length) next.wallThicknessM = round(Math.max(base.wallThicknessM, ...gaps.map((pair) => pair.gap)));
+    const first = G.layout(next).rooms[0], edge = G.edgesOf(first)[0];
+    const source = base.points.find((p) => p.type === "panel");
+    const panel = { id:source?.id || key(), type:"panel", label:source?.label || "Щ1", name:source?.name || "Щиток",
+      roomId:first.id, u:0, v:0, heightM:source?.heightM ?? 1.5, circuitId:"", placementReview:true };
+    G.place(panel,first,{ x:(edge.a.x+edge.b.x)/2, y:(edge.a.y+edge.b.y)/2 });
+    next.points.push(panel);
+    return F.normalize(next);
+  }
+
+  return { recognize, toPlan };
+});
+
+;
 /* floor-3d.js */
 /* Read-only, metre-based geometry for the wiring preview. */
 (function (root, factory) {
@@ -5297,7 +5498,10 @@ function createChosenTemplate() {
     $("#templateModal").classList.add("hidden");
     setWireFilter("all"); setWiringMode(false); switchView("board");
     renderAll(); requestAnimationFrame(fitBoard);
-    if (typeof starterIntent !== "undefined" && starterIntent === "floor") switchView("floor");
+    if (typeof starterIntent !== "undefined" && starterIntent === "floor") {
+      switchView("floor");
+      $("#floorImportButton").click();
+    }
     toast("Типовой щит создан с проводкой. Исходные данные и проверки – в «Расчетах».");
   } catch (error) { toast(error.message, "error"); }
 }
@@ -6668,6 +6872,246 @@ function cancelFloorInteractions() {
   if (floorGeometryDrag) cancelFloorGeometryDrag();
   floorPanning = null; $("#floorCanvas").classList.remove("panning");
   if (connecting && project.floorPlan) renderFloorPlan();
+}
+
+;
+/* floor-import-ui.js */
+/* Local file rendering, calibration and editable room import. */
+function initFloorImport() {
+  const dialog = $("#floorImportDialog"), file = $("#floorImportFile"), page = $("#floorImportPage");
+  const canvas = $("#floorImportCanvas"), ctx = canvas.getContext("2d");
+  const ruler = $("#floorImportMeasure"), metres = $("#floorImportMetres"), detect = $("#floorImportDetect");
+  const trace = $("#floorImportTrace"), cancelTrace = $("#floorImportCancelTrace"), apply = $("#floorImportApply");
+  const status = $("#floorImportStatus"), list = $("#floorImportRooms"), preview = $("#floorImportPreview");
+  const fileInfo = $("#floorImportFileInfo"), formats = fileInfo.textContent;
+  const fit = 1280;
+  let source = null, loadingTask = null, pdf = null, pending = 0, busy = false;
+  let marks = [], sketch = [], automatic = [], manual = [], mode = "", cursor = null;
+
+  function scale() {
+    if (marks.length !== 2 || !metres.validity.valid || !metres.value) return 0;
+    const pixels = Math.hypot(marks[0].x-marks[1].x, marks[0].y-marks[1].y);
+    return pixels >= 12 ? metres.valueAsNumber/pixels : 0;
+  }
+  const proposals = () => [...automatic, ...manual];
+  function message(text = "", error = false) {
+    status.textContent = text;
+    status.classList.toggle("import-error", error);
+  }
+  function refresh() {
+    const rooms = proposals(), picked = rooms.filter((room) => room.selected);
+    $("#floorImportPageField").classList.toggle("hidden", !pdf || pdf.numPages < 2);
+    $("#floorImportSetup").classList.toggle("hidden", !source);
+    preview.classList.toggle("hidden", !source);
+    file.disabled = page.disabled = busy;
+    ruler.disabled = metres.disabled = $("#floorImportInk").disabled = $("#floorImportGaps").disabled = busy;
+    ruler.setAttribute("aria-pressed", String(mode === "measure"));
+    detect.disabled = !source || !scale() || busy || mode === "trace";
+    trace.disabled = !source || !scale() || busy || mode === "trace" && sketch.length < 3;
+    trace.textContent = mode === "trace" ? "Закрыть комнату" : "Обвести комнату";
+    cancelTrace.classList.toggle("hidden", mode !== "trace");
+    apply.disabled = busy || !scale() || !picked.length || picked.length > 24 || mode === "trace";
+    $("#floorImportReplace").classList.toggle("hidden", !picked.length || !project.floorPlan?.rooms.length);
+    list.classList.toggle("hidden", !rooms.length);
+    list.replaceChildren(...rooms.map((room,i) => {
+      const label = document.createElement("label"), input = document.createElement("input");
+      input.type = "checkbox"; input.checked = room.selected; input.disabled = busy;
+      label.className = "check-label";
+      label.append(input, "Комната" + " " + (i+1) + " · " + floorNumber(PanelFloorGeometry.area(room.vertices)*scale()**2) + " м²");
+      input.addEventListener("change", () => { room.selected = input.checked; apply.disabled = !scale() ||
+        !proposals().some((item) => item.selected) || proposals().filter((item) => item.selected).length > 24 || mode === "trace"; draw(); });
+      return label;
+    }));
+    draw();
+  }
+  function polyline(vertices, close) {
+    ctx.beginPath();
+    vertices.forEach((point,i) => i ? ctx.lineTo(point.x,point.y) : ctx.moveTo(point.x,point.y));
+    if (close) ctx.closePath();
+  }
+  function draw() {
+    if (!source) return;
+    const { width, height } = source, unit = width/Math.max(1,canvas.clientWidth);
+    if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
+    ctx.drawImage(source,0,0);
+    ctx.lineWidth = 2*unit; ctx.font = `700 ${12*unit}px system-ui`; ctx.textBaseline = "top";
+    proposals().forEach((room,i) => {
+      polyline(room.vertices,true);
+      ctx.strokeStyle = room.selected ? "#236852" : "#86929a";
+      ctx.fillStyle = room.selected ? "#68bf9443" : "#7a85911a"; ctx.fill(); ctx.stroke();
+      const anchor = PanelFloorGeometry.centroid({ vertices:room.vertices, walls:room.vertices.map(() => ({})) });
+      ctx.fillStyle = "#174c3b"; ctx.fillText(String(i+1),anchor.x,anchor.y);
+    });
+    ctx.strokeStyle = "#256aa4"; ctx.fillStyle = "#256aa4";
+    if (marks.length) {
+      polyline(marks,false); ctx.stroke();
+      for (const point of marks) { ctx.beginPath(); ctx.arc(point.x,point.y,4*unit,0,2*Math.PI); ctx.fill(); }
+    }
+    if (sketch.length) {
+      polyline(sketch,false); ctx.stroke();
+      for (const point of sketch) ctx.fillRect(point.x-2*unit,point.y-2*unit,4*unit,4*unit);
+    }
+    if (cursor && mode) {
+      ctx.strokeStyle = "#17344e"; ctx.beginPath();
+      ctx.moveTo(cursor.x-6*unit,cursor.y); ctx.lineTo(cursor.x+6*unit,cursor.y);
+      ctx.moveTo(cursor.x,cursor.y-6*unit); ctx.lineTo(cursor.x,cursor.y+6*unit); ctx.stroke();
+    }
+  }
+  function disposeDocument() {
+    if (loadingTask) loadingTask.destroy().catch(() => {});
+    loadingTask = pdf = null;
+  }
+  function resetPage() {
+    source = cursor = null;
+    marks = []; sketch = []; automatic = []; manual = []; mode = "";
+    metres.value = "";
+  }
+  function makeCanvas(width,height) {
+    const buffer = document.createElement("canvas");
+    buffer.width = Math.max(1,Math.round(width));
+    buffer.height = Math.max(1,Math.round(height));
+    return buffer;
+  }
+  async function renderPdf(number) {
+    const sheet = await pdf.getPage(number), size = sheet.getViewport({ scale:1 });
+    const viewport = sheet.getViewport({ scale:fit/Math.max(size.width,size.height) });
+    const buffer = makeCanvas(viewport.width,viewport.height);
+    await sheet.render({ canvas:buffer, viewport, background:"#fff" }).promise;
+    return buffer;
+  }
+  async function readFile(selected, token) {
+    if (selected.size > 30*1024*1024) throw new Error("Выберите файл до 30 МБ.");
+    if (/\.pdf$/i.test(selected.name) || selected.type === "application/pdf") {
+      const url = (name) => new URL("./vendor/pdfjs/" + name, document.baseURI).href;
+      const parser = await import(url("pdf.min.mjs"));
+      const data = new Uint8Array(await selected.arrayBuffer());
+      if (token !== pending) return null;
+      parser.GlobalWorkerOptions.workerSrc = url("pdf.worker.min.mjs");
+      loadingTask = parser.getDocument({
+        data, cMapUrl:url("cmaps/"), cMapPacked:true, standardFontDataUrl:url("standard_fonts/"),
+        wasmUrl:url("wasm/"), iccUrl:url("iccs/"), isEvalSupported:false, enableXfa:false, maxImageSize:40_000_000
+      });
+      const documentPdf = await loadingTask.promise;
+      if (token !== pending) return null;
+      pdf = documentPdf; page.max = String(pdf.numPages); page.value = "1";
+      return renderPdf(1);
+    }
+    if (!/\.(png|jpe?g|webp)$/i.test(selected.name) && !/^image\/(png|jpeg|webp)$/.test(selected.type)) throw new Error("Выберите PNG, JPG, WebP или PDF.");
+    const image = await createImageBitmap(selected);
+    try {
+      const ratio = Math.min(1,fit/Math.max(image.width,image.height)), buffer = makeCanvas(image.width*ratio,image.height*ratio);
+      const painter = buffer.getContext("2d", { alpha:false });
+      painter.fillStyle = "#fff"; painter.fillRect(0,0,buffer.width,buffer.height);
+      painter.drawImage(image,0,0,buffer.width,buffer.height);
+      return buffer;
+    } finally { image.close(); }
+  }
+  async function load(render) {
+    const token = ++pending;
+    resetPage(); busy = true; message("Загружаем чертёж…"); refresh();
+    try {
+      const buffer = await render(token);
+      if (token !== pending) return;
+      if (buffer) { source = buffer; mode = "measure"; message("Отметьте два конца отрезка известной длины."); }
+    } catch (error) {
+      if (token !== pending) return;
+      if (error.name === "PasswordException") message("PDF защищён паролем. Выберите незашифрованную копию.",true);
+      else message(error.message === "Выберите файл до 30 МБ." || error.message === "Выберите PNG, JPG, WebP или PDF."
+        ? error.message : "Не удалось открыть чертёж. Проверьте файл или выберите другой.",true);
+    } finally {
+      if (token === pending) { busy = false; refresh(); }
+    }
+  }
+  function pick(point) {
+    if (mode === "measure") {
+      if (marks.length && Math.hypot(marks[0].x-point.x,marks[0].y-point.y) < 12) {
+        message("Поставьте вторую отметку дальше от первой.",true); return;
+      }
+      marks.push(point);
+      if (marks.length === 2) { mode = ""; message("Введите фактическую длину отрезка в метрах."); metres.focus(); }
+    } else if (mode === "trace" && (sketch.length < 48)) sketch.push(point);
+    refresh();
+  }
+  $("#floorImportButton").addEventListener("click", () => { dialog.showModal(); refresh(); });
+  $("#floorImportClose").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => {
+    pending++; busy = false; disposeDocument(); resetPage(); file.value = ""; message(); refresh();
+    fileInfo.textContent = formats; fileInfo.removeAttribute("title");
+    $("#floorImportButton").focus();
+  });
+  file.addEventListener("change", () => {
+    const selected = file.files[0];
+    if (!selected) return;
+    fileInfo.textContent = fileInfo.title = selected.name;
+    disposeDocument();
+    load((token) => readFile(selected,token));
+  });
+  page.addEventListener("change", () => {
+    if (pdf && page.validity.valid && page.value) load(() => renderPdf(page.valueAsNumber));
+  });
+  ruler.addEventListener("click", () => {
+    marks = []; automatic = []; sketch = []; mode = "measure"; cursor = null;
+    message("Отметьте два конца отрезка известной длины."); refresh(); canvas.focus();
+  });
+  metres.addEventListener("input", () => { automatic = []; refresh(); });
+  canvas.addEventListener("click", (event) => {
+    if (!source || !mode || busy) return;
+    const box = canvas.getBoundingClientRect();
+    pick({ x:(event.clientX-box.left)*source.width/box.width, y:(event.clientY-box.top)*source.height/box.height });
+  });
+  canvas.addEventListener("keydown", (event) => {
+    const moves = { ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1] }, step = event.shiftKey ? 1 : 8;
+    if (!source || !mode || busy || !moves[event.key] && event.key !== "Enter") return;
+    event.preventDefault();
+    cursor ??= { x:source.width/2, y:source.height/2 };
+    if (event.key === "Enter") pick({ ...cursor });
+    else {
+      const [x,y] = moves[event.key];
+      cursor.x = Math.min(source.width,Math.max(0,cursor.x+x*step));
+      cursor.y = Math.min(source.height,Math.max(0,cursor.y+y*step));
+      draw();
+    }
+  });
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => { if (dialog.open) draw(); }).observe(preview);
+  detect.addEventListener("click", async () => {
+    const token = pending;
+    busy = true; message("Распознаём стены и комнаты…"); refresh();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (token !== pending) return;
+    try {
+      const raster = source.getContext("2d").getImageData(0,0,source.width,source.height);
+      const options = { threshold:Number($("#floorImportInk").value), gapM:$("#floorImportGaps").checked ? .95 : 0 };
+      const slots = 24-manual.filter((room) => room.selected).length;
+      automatic = PanelFloorImport.recognize(raster,scale(),options).map((room,i) => ({ ...room, selected:i < slots }));
+      message(automatic.length ? "Проверьте контуры и снимите отметки с лишних комнат."
+        : "Замкнутые комнаты не найдены. Измените порог линий или обведите комнату вручную.", !automatic.length);
+    } catch {
+      message("Не удалось распознать чертёж.",true);
+    } finally { busy = false; refresh(); }
+  });
+  trace.addEventListener("click", () => {
+    if (mode !== "trace") {
+      mode = "trace"; cursor = null; message("Отметьте углы комнаты по порядку и замкните контур."); canvas.focus();
+    } else {
+      try {
+        PanelFloorImport.toPlan(project.floorPlan,[{ vertices:sketch }],scale());
+        manual.push({ vertices:sketch, selected:proposals().filter((room) => room.selected).length < 24 });
+        mode = ""; sketch = []; message("Контур добавлен.");
+      } catch (error) { message(error.message,true); }
+    }
+    refresh();
+  });
+  cancelTrace.addEventListener("click", () => { mode = ""; sketch = []; message(); refresh(); });
+  apply.addEventListener("click", () => {
+    try {
+      const next = PanelFloorImport.toPlan(project.floorPlan,proposals().filter((room) => room.selected),scale());
+      cancelFloorInteractions(); stopFloorPencil();
+      if (!commitFloorPlan(next)) return;
+      floorSelectedId = null; floorRoomId = next.rooms[0].id; floorCircuitId = ""; floorScale = null;
+      floorGeometryEditing = true; renderFloorPlan(); dialog.close();
+      toast("План импортирован. Проверьте стены и разместите точки, начав со щита.");
+    } catch (error) { message(error.message,true); }
+  });
 }
 
 ;
@@ -9304,6 +9748,7 @@ initControls();
 initMechanical();
 initSchematic();
 initFloorPlan();
+initFloorImport();
 initFloor3D();
 initFloorGeometry();
 initFloorUX();
