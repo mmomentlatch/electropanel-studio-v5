@@ -1613,6 +1613,70 @@
     for (let pos = start; pos <= end; pos++) mask[origin+pos*step] = 1;
   }
 
+  function turnsAtBothEnds(mask, width, height, gap, reach) {
+    const horizontal = gap.horizontal, limit = horizontal ? height : width;
+    function continues(jamb, edge, direction) {
+      for (let i = 1; i <= reach; i++) {
+        const normal = edge+i*direction;
+        if (normal < 0 || normal >= limit ||
+            !mask[horizontal ? normal*width+jamb : jamb*width+normal]) return false;
+      }
+      return true;
+    }
+    return [-1,1].some((direction) => {
+      const edge = direction < 0 ? gap.first : gap.last;
+      return continues(gap.from-1,edge,direction) && continues(gap.to,edge,direction);
+    });
+  }
+
+  function joinWallGaps(mask, width, height, scale, gapM, structural) {
+    const joined = mask.slice(), openings = [];
+    if (!gapM) return { mask:joined, openings };
+    const shortLimit = Math.round(gapM/scale), markFrom = Math.max(3,Math.ceil(.45/scale));
+    const minRun = Math.max(5, Math.round(.26/scale));
+    const cornerReach = Math.max(3,Math.ceil(.36/scale));
+    for (const horizontal of [true,false]) {
+      const gaps = new Map();
+      scanLines(width,height,horizontal,(origin,step,length) => {
+        const fixed = horizontal ? origin/width : origin;
+        const longLimit = Math.min(Math.round((structural ? 2.8 : 2.5)/scale), Math.round(length*.42));
+        const longShoulder = Math.max(minRun,Math.ceil((structural ? .42 : .8)/scale));
+        let previous = null;
+        scanRuns(mask,origin,step,length,0,(start,end) => {
+          if (end-start+1 < minRun) return;
+          if (previous) {
+            const from = previous.end+1, gap = start-from;
+            const short = gap <= shortLimit;
+            const supported = end-start+1 >= longShoulder && previous.end-previous.start+1 >= longShoulder;
+            if (short && gap < markFrom) paintRun(joined,origin,step,from,start-1);
+            if (gap >= markFrom && (short || supported && gap <= longLimit)) {
+              const key = from + ":" + start;
+              const groups = gaps.get(key) || [];
+              const band = groups.at(-1);
+              if (band && fixed === band.last+1) band.last = fixed;
+              else groups.push({ horizontal, from, to:start, first:fixed, last:fixed, short });
+              gaps.set(key,groups);
+            }
+          }
+          previous = { start,end };
+        });
+      });
+      for (const band of [...gaps.values()].flat()) {
+        // Wide gaps must extend across a wall band on a structural drawing.
+        // On a single-line drawing the longer jambs supply this evidence.
+        if (!band.short && structural && band.first === band.last) continue;
+        // Two wall ends that both turn the same way bound open space between
+        // corners. Joining them would invent a room or an opening.
+        if (turnsAtBothEnds(mask,width,height,band,cornerReach)) continue;
+        openings.push(band);
+        for (let line = band.first; line <= band.last; line++) {
+          paintRun(joined,horizontal ? line*width : line,horizontal ? 1 : width,band.from,band.to-1);
+        }
+      }
+    }
+    return { mask:joined, openings };
+  }
+
   function wallMasks({ data, width, height }, scale, threshold, gapM) {
     const ink = new Uint8Array(width*height), bands = new Uint8Array(ink.length);
     for (let i = 0; i < ink.length; i++) {
@@ -1625,7 +1689,6 @@
     const minBand = Math.max(2, Math.ceil(.055/scale));
     const minDoubleGap = Math.max(1, Math.ceil(.065/scale));
     const maxDoubleGap = Math.round(.28/scale);
-    const maxGap = Math.min(Math.round(gapM/scale), Math.round(Math.min(width,height)*.14));
     const directions = [true,false];
     for (const horizontal of directions) {
       const strokes = new Uint32Array(ink.length), runs = [null];
@@ -1656,26 +1719,18 @@
     const structure = bands.slice(), all = new Uint8Array(ink.length);
     for (const horizontal of directions) {
       scanLines(width,height,horizontal,(origin,step,length) => {
-        let last = -Infinity;
         scanRuns(ink,origin,step,length,2,(start,end) => {
           if (end-start+1 < minRun) return;
           // A thin partition can still join two established walls.
           if (bands[origin+start*step] && bands[origin+end*step]) paintRun(structure,origin,step,start,end);
-          paintRun(all,origin,step,start-last-1 <= maxGap ? last+1 : start,end);
-          last = end;
+          paintRun(all,origin,step,start,end);
         });
       });
     }
-    const joined = structure.slice();
-    for (const horizontal of directions) scanLines(width,height,horizontal,(origin,step,length) => {
-      let last = -Infinity;
-      scanRuns(structure,origin,step,length,0,(start,end) => {
-        if (end-start+1 < minRun) return;
-        if (start-last-1 <= maxGap) paintRun(joined,origin,step,last+1,start-1);
-        last = end;
-      });
-    });
-    return { structure:joined, strokes:all };
+    return {
+      structure:joinWallGaps(structure,width,height,scale,gapM,true),
+      strokes:joinWallGaps(all,width,height,scale,gapM,false)
+    };
   }
 
   function enclosures(walls, width, height, scale) {
@@ -1831,12 +1886,41 @@
     return interiors.filter((room) => !interiors.some((outer) => inside[outer.id].has(room.id)));
   }
 
-  function recognize(image, scale, { threshold = 165, gapM = .95 } = {}) {
+  function markOpenings(rooms, gaps, scale) {
+    const edges = rooms.flatMap((room) => {
+      room.openings = [];
+      return G.edgesOf(room).map(({ a,b,index }) => {
+        const horizontal = a.y === b.y, start = horizontal ? a.x : a.y, end = horizontal ? b.x : b.y;
+        return { room,index,horizontal,start,end,fixed:horizontal ? a.y : a.x };
+      });
+    });
+    const tolerance = Math.max(2,.045/scale);
+    for (const gap of gaps.sort((a,b) => (b.last-b.first)-(a.last-a.first))) {
+      const span = gap.to-gap.from, centre = (gap.from+gap.to)/2;
+      const matches = edges.filter((edge) => {
+        if (edge.horizontal !== gap.horizontal || edge.fixed < gap.first-tolerance ||
+            edge.fixed > gap.last+1+tolerance) return false;
+        const lo = Math.min(edge.start,edge.end), hi = Math.max(edge.start,edge.end);
+        return Math.min(hi,gap.to)-Math.max(lo,gap.from) >= span*.75 &&
+          Math.min(centre-lo,hi-centre)*scale >= .15;
+      });
+      for (const edge of matches) {
+        const internal = matches.some((other) => other.room !== edge.room &&
+          Math.sign(other.end-other.start) !== Math.sign(edge.end-edge.start));
+        const kind = internal || span*scale < 1.15 ? "door" : "window";
+        const u = (centre-edge.start)/(edge.end-edge.start), length = Math.abs(edge.end-edge.start);
+        if (edge.room.openings.some((item) => item.index === edge.index && Math.abs(item.u-u)*length*scale < .24)) continue;
+        edge.room.openings.push({ index:edge.index, kind, u, span:span/length });
+      }
+    }
+  }
+
+  function recognize(image, scale, { threshold = 165, gapM = 1.15 } = {}) {
     const { width, height } = image;
     if (!Number.isFinite(scale) || scale <= 0 || width < 8 || height < 8) return [];
     const { structure, strokes } = wallMasks(image,scale,threshold,gapM);
-    const structural = floorInteriors(roomOutlines(structure,width,height,scale),structure,width,height,scale);
-    const outline = floorInteriors(roomOutlines(strokes,width,height,scale),strokes,width,height,scale,structure);
+    const structural = floorInteriors(roomOutlines(structure.mask,width,height,scale),structure.mask,width,height,scale);
+    const outline = floorInteriors(roomOutlines(strokes.mask,width,height,scale),strokes.mask,width,height,scale,structure.mask);
     const areaOf = (rooms) => rooms.reduce((sum,room) => sum+room.area,0);
     // Thin hand drawings sometimes have no wall bands at all. Fall back to
     // their connected outlines, also retaining rooms missed by a partial band mask.
@@ -1845,20 +1929,41 @@
       const bounds = G.bounds(room.vertices), footprint = G.bounds(structural.flatMap((inner) => inner.vertices));
       return structural.length === 1 || footprint.widthM < bounds.widthM*.8 || footprint.depthM < bounds.depthM*.8;
     });
-    const rooms = structural.length && !outerOnly && areaOf(structural) >= .8*areaOf(outline) ? structural : outline;
+    const useStructure = structural.length && !outerOnly && areaOf(structural) >= .8*areaOf(outline);
+    const rooms = useStructure ? structural : outline;
+    markOpenings(rooms,useStructure ? structure.openings : strokes.openings,scale);
     return rooms
       .sort((a,b) => a.vertices[0].y-b.vertices[0].y || a.vertices[0].x-b.vertices[0].x)
-      .map(({ vertices, area }) => ({ vertices, areaM2: area*scale*scale }));
+      .map(({ vertices, area, openings }) => ({ vertices, areaM2: area*scale*scale, openings }));
+  }
+
+  function roomWalls({ vertices, openings = [] }, convert) {
+    const points = [], walls = [];
+    let extra = 48-vertices.length;
+    for (const [index, a] of vertices.entries()) {
+      const b = vertices[(index+1)%vertices.length];
+      const marks = openings.filter((mark) => mark.index === index).sort((x,y) => x.u-y.u).slice(0,extra+1);
+      extra -= Math.max(0,marks.length-1);
+      const fractions = marks.length ? marks.map((mark,i) => i ? (marks[i-1].u+mark.u)/2 : 0) : [0];
+      for (const [i, u] of fractions.entries()) {
+        points.push(convert({ x:a.x+(b.x-a.x)*u, y:a.y+(b.y-a.y)*u }));
+        const wall = { id:key(), removed:false, doorU:null, windowU:null };
+        const mark = marks[i];
+        if (mark) wall[mark.kind+"U"] = (mark.u-u)/((fractions[i+1] ?? 1)-u);
+        walls.push(wall);
+      }
+    }
+    return { vertices:points, walls };
   }
 
   function toPlan(base, proposals, scale) {
     if (!proposals.length || proposals.length > 24) throw new Error("Select 1 to 24 rooms.");
     const points = proposals.flatMap((room) => room.vertices);
     const x0 = Math.min(...points.map((p) => p.x)), y0 = Math.min(...points.map((p) => p.y));
-    const rooms = proposals.map(({ vertices }, i) => ({
+    const convert = (p) => ({ x:round((p.x-x0)*scale), y:round((p.y-y0)*scale) });
+    const rooms = proposals.map((room, i) => ({
       id: key(), kind: "room", row: "bottom", order: i, name: "Room" + " " + (i+1), routeLevelM: 0,
-      vertices: vertices.map((p) => ({ x: round((p.x-x0)*scale), y: round((p.y-y0)*scale) })),
-      walls: vertices.map(() => ({ id: key(), removed: false, doorU: null, windowU: null }))
+      ...roomWalls(room,convert)
     }));
     const next = { ...base, name: "Imported plan", geometryMode: "free", geometryConfirmed: false, rooms, points: [] };
     G.normalize(next);
@@ -7037,12 +7142,22 @@ function initFloorImport() {
       ctx.fillStyle = room.selected ? "#68bf9443" : "#7a85911a"; ctx.fill(); ctx.stroke();
       const anchor = PanelFloorGeometry.centroid({ vertices:room.vertices, walls:room.vertices.map(() => ({})) });
       ctx.fillStyle = "#174c3b"; ctx.fillText(String(i+1),anchor.x,anchor.y);
+      if (room.selected) for (const opening of room.openings || []) {
+        const a = room.vertices[opening.index], b = room.vertices[(opening.index+1)%room.vertices.length];
+        const at = (u) => ({ x:a.x+(b.x-a.x)*u, y:a.y+(b.y-a.y)*u });
+        polyline([at(Math.max(0,opening.u-opening.span/2)),at(Math.min(1,opening.u+opening.span/2))],false);
+        ctx.strokeStyle = opening.kind === "door" ? "#b76315" : "#196d9b";
+        ctx.lineWidth = 3*unit; ctx.stroke(); ctx.lineWidth = 2*unit;
+      }
     });
-    ctx.strokeStyle = "#256aa4"; ctx.fillStyle = "#256aa4";
+    ctx.strokeStyle = "#704797"; ctx.fillStyle = "#704797";
     if (marks.length) {
+      ctx.setLineDash([4*unit,3*unit]); ctx.lineWidth = unit;
       polyline(marks,false); ctx.stroke();
+      ctx.setLineDash([]); ctx.lineWidth = 2*unit;
       for (const point of marks) { ctx.beginPath(); ctx.arc(point.x,point.y,4*unit,0,2*Math.PI); ctx.fill(); }
     }
+    ctx.strokeStyle = "#256aa4"; ctx.fillStyle = "#256aa4";
     if (sketch.length) {
       polyline(sketch,false); ctx.stroke();
       for (const point of sketch) ctx.fillRect(point.x-2*unit,point.y-2*unit,4*unit,4*unit);
@@ -7176,11 +7291,17 @@ function initFloorImport() {
     if (token !== pending) return;
     try {
       const raster = source.getContext("2d").getImageData(0,0,source.width,source.height);
-      const options = { threshold:Number($("#floorImportInk").value), gapM:$("#floorImportGaps").checked ? .95 : 0 };
+      const options = { threshold:Number($("#floorImportInk").value) };
+      if (!$("#floorImportGaps").checked) options.gapM = 0;
       const slots = 24-manual.filter((room) => room.selected).length;
       automatic = PanelFloorImport.recognize(raster,scale(),options).map((room,i) => ({ ...room, selected:i < slots }));
-      message(automatic.length ? "Review the outlines and deselect any unwanted rooms."
-        : "No enclosed rooms found. Adjust the line threshold or trace a room manually.", !automatic.length);
+      if (!automatic.length) {
+        message("No enclosed rooms found. Adjust the line threshold or trace a room manually.",true);
+      } else {
+        message(automatic.some((room) => room.openings.length)
+          ? "Review the outlines and suggested openings. Doors are orange and windows are blue."
+          : "Review the outlines and deselect any unwanted rooms.");
+      }
     } catch {
       message("Couldn't recognize the drawing.",true);
     } finally { busy = false; refresh(); }

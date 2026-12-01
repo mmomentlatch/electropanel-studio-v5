@@ -12,16 +12,16 @@
     <meta name="theme-color" content="#101a24" />
     <title>ElectroPanel Studio 5</title>
     <link rel="manifest" href="manifest.webmanifest" />
-    <link rel="stylesheet" href="styles.css?v=505" />
-    <link rel="stylesheet" href="wiring.css?v=505" />
-    <link rel="stylesheet" href="templates.css?v=505" />
-    <link rel="stylesheet" href="mechanical.css?v=505" />
-    <link rel="stylesheet" href="schematic.css?v=505" />
-    <link rel="stylesheet" href="floor-plan.css?v=505" />
-    <link rel="stylesheet" href="floor-3d.css?v=505" />
-    <link rel="stylesheet" href="buttons.css?v=505" />
-    <link rel="stylesheet" href="workspace-tools.css?v=505"/>
-    <link rel="stylesheet" href="language.css?v=505" />
+    <link rel="stylesheet" href="styles.css?v=506" />
+    <link rel="stylesheet" href="wiring.css?v=506" />
+    <link rel="stylesheet" href="templates.css?v=506" />
+    <link rel="stylesheet" href="mechanical.css?v=506" />
+    <link rel="stylesheet" href="schematic.css?v=506" />
+    <link rel="stylesheet" href="floor-plan.css?v=506" />
+    <link rel="stylesheet" href="floor-3d.css?v=506" />
+    <link rel="stylesheet" href="buttons.css?v=506" />
+    <link rel="stylesheet" href="workspace-tools.css?v=506"/>
+    <link rel="stylesheet" href="language.css?v=506" />
   </head>
   <body aria-busy="true">
     <p id="appLoading" role="status">Завантаження редактора…</p>
@@ -556,7 +556,7 @@
             <button class="button ghost" type="button" id="floorImportMeasure" aria-pressed="false">Позначити відрізок</button>
             <label class="field"><span>Довжина відрізка, м</span><input type="number" id="floorImportMetres" min="0.2" max="100" step="any" inputmode="decimal" /></label>
             <label class="field"><span>Поріг ліній</span><select id="floorImportInk"><option value="115">Темні</option><option value="165" selected>Звичайні</option><option value="210">Бліді</option></select></label>
-            <label class="check-label"><input type="checkbox" id="floorImportGaps" checked /> Закрити розриви до 0,95 м</label>
+            <label class="check-label"><input type="checkbox" id="floorImportGaps" checked /> Враховувати двері й вікна</label>
             <button class="button primary" type="button" id="floorImportDetect" disabled>Розпізнати кімнати</button>
           </div>
         </div>
@@ -763,8 +763,8 @@
     <div class="toast-region" id="toastRegion" aria-live="polite"></div>
 
     <div class="modal-backdrop hidden" id="formDraftsModal"><section class="modal-card form-drafts-modal" role="dialog" aria-modal="true" aria-labelledby="formDraftsTitle"><button type="button" class="modal-close" data-close-modal aria-label="Закрити"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M6 18 18 6"/></svg></button><h2 id="formDraftsTitle">Незастосовані зміни</h2><p id="formDraftsStorage"></p><ul id="formDraftsList"></ul></section></div>
-<script defer src="language-data.js?v=505"></script>
-    <script defer src="language.js?v=505"></script>
-    <script defer src="boot.js?v=505"></script>
+<script defer src="language-data.js?v=506"></script>
+    <script defer src="language.js?v=506"></script>
+    <script defer src="boot.js?v=506"></script>
   </body>
 </html>
