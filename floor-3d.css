@@ -52,6 +52,8 @@
 .floor-3d-notes { display: grid; gap: 3px; overflow-wrap: anywhere; }
 .floor-3d-notes p { margin: 0; font-size: 12px; line-height: 1.35; }
 .floor-3d-notes small { font-size: 10px; line-height: 1.4; color: var(--muted); }
+.floor-3d-quantities { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; }
+.floor-3d-quantities #floor3dTakeoff { flex: 1 1 280px; min-width: 0; }
 
 .floor-3d-stage {
   min-width: 0;

@@ -12,16 +12,16 @@
     <meta name="theme-color" content="#101a24" />
     <title>ElectroPanel Studio 5</title>
     <link rel="manifest" href="manifest.webmanifest" />
-    <link rel="stylesheet" href="styles.css?v=501" />
-    <link rel="stylesheet" href="wiring.css?v=501" />
-    <link rel="stylesheet" href="templates.css?v=501" />
-    <link rel="stylesheet" href="mechanical.css?v=501" />
-    <link rel="stylesheet" href="schematic.css?v=501" />
-    <link rel="stylesheet" href="floor-plan.css?v=501" />
-    <link rel="stylesheet" href="floor-3d.css?v=501" />
-    <link rel="stylesheet" href="buttons.css?v=501" />
-    <link rel="stylesheet" href="workspace-tools.css?v=501"/>
-    <link rel="stylesheet" href="language.css?v=501" />
+    <link rel="stylesheet" href="styles.css?v=502" />
+    <link rel="stylesheet" href="wiring.css?v=502" />
+    <link rel="stylesheet" href="templates.css?v=502" />
+    <link rel="stylesheet" href="mechanical.css?v=502" />
+    <link rel="stylesheet" href="schematic.css?v=502" />
+    <link rel="stylesheet" href="floor-plan.css?v=502" />
+    <link rel="stylesheet" href="floor-3d.css?v=502" />
+    <link rel="stylesheet" href="buttons.css?v=502" />
+    <link rel="stylesheet" href="workspace-tools.css?v=502"/>
+    <link rel="stylesheet" href="language.css?v=502" />
   </head>
   <body aria-busy="true">
     <p id="appLoading" role="status">Завантаження редактора…</p>
@@ -356,6 +356,7 @@
               </div>
             </div>
             <div class="bom-summary" id="bomSummary"></div>
+            <div id="bomLengthSummary"></div>
             <div class="table-card">
               <table class="bom-table">
                 <thead>
@@ -565,6 +566,7 @@
           <div class="floor-3d-notes">
             <p id="floor3dPointDetails" aria-live="polite"></p>
             <small id="floor3dStatus"></small>
+            <div class="floor-3d-quantities"><div id="floor3dTakeoff"></div><button class="button ghost" id="floor3dQuantityButton" type="button">Повна відомість</button></div>
             <small id="floor3dHelp">Перетягуйте або натискайте стрілки, щоб обертати. Коліщатко змінює масштаб. Отвори показані з умовними висотами.</small>
           </div>
         </footer>
@@ -637,6 +639,7 @@
           <label class="field"><span>DIN-рейок</span><input id="boardRowsInput" type="number" min="1" max="8" step="1" /></label>
           <label class="field"><span>Модулів у ряду</span><input id="boardModulesInput" type="number" min="1" max="72" step="1" /></label>
           <label class="field"><span>Резерв, %</span><input id="boardReserveInput" type="number" min="0" max="50" step="5" /></label>
+          <label class="field"><span>Вихід кабелів зі щита</span><select id="boardCableExit"><option value="bottom">Знизу</option><option value="top">Зверху</option></select></label>
           <label class="check-label"><input id="boardPhysicalInput" type="checkbox"/> Показувати реальні висоти компонентів за габаритами</label>
           <details class="full mounting-fields optional-enclosure" id="optionalEnclosure"><summary>Корпус для специфікації · за потреби</summary><div class="form-grid">
           <label class="field full"><span>Корпус і типорозмір</span><select id="boardPresetInput"></select></label>
@@ -717,8 +720,8 @@
     <div class="toast-region" id="toastRegion" aria-live="polite"></div>
 
     <div class="modal-backdrop hidden" id="formDraftsModal"><section class="modal-card form-drafts-modal" role="dialog" aria-modal="true" aria-labelledby="formDraftsTitle"><button type="button" class="modal-close" data-close-modal aria-label="Закрити"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M6 18 18 6"/></svg></button><h2 id="formDraftsTitle">Незастосовані зміни</h2><p id="formDraftsStorage"></p><ul id="formDraftsList"></ul></section></div>
-<script defer src="language-data.js?v=501"></script>
-    <script defer src="language.js?v=501"></script>
-    <script defer src="boot.js?v=501"></script>
+<script defer src="language-data.js?v=502"></script>
+    <script defer src="language.js?v=502"></script>
+    <script defer src="boot.js?v=502"></script>
   </body>
 </html>

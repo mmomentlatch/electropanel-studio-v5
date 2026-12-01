@@ -3327,6 +3327,7 @@ const Floor3DDrawing = (() => {
     const inputA = Number(options.inputA ?? ([16, 20, 25, 32, 40, 50, 63].includes(incomingAmps) ? incomingAmps : 40));
     let next = D.createTemplate(templateId(project), { phases, inputA, earthing: options.earthing ?? project.design?.supply?.earthing ?? "", protectionScheme: options.protectionScheme || project.design?.protectionScheme || "balanced", voltageRelay: options.voltageRelay ?? Boolean(project.design?.voltageRelayId), surgeProtection: options.surgeProtection ?? project.devices.some((device) => device.type.startsWith("spd-")), circuits: circuits.map((circuit) => ({ ...circuit, kw: circuit.kw ?? 0 })) });
     next.id = project.id; next.name = project.name; next.createdAt = project.createdAt; next.board.name = project.board.name;
+    if (project.board.cableExit) next.board.cableExit = project.board.cableExit;
     next.design.templateId = "from-floor-plan";
     next.design.generatedFrom = "floor-plan";
     next.design.supply.contractKw = project.design?.supply?.contractKw ?? null;
@@ -3562,11 +3563,21 @@ const Floor3DDrawing = (() => {
   const esc=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   function layout(project) {
     const board=M.boardGeometry(project.board), ports=new Map(), rectangles=new Map(), bars=M.barDrawingRects(project);
+    const deviceByConsumer = new Map((project.design?.circuits || []).filter((c) => c.outputKind === "consumer").map((c) => [c.outputId,c.deviceId]));
+    for (const consumer of project.consumers || []) if (consumer.deviceId) deviceByConsumer.set(consumer.id, consumer.deviceId);
+    const outlets = new Map();
     for(const d of project.devices) rectangles.set(d.id,M.deviceRect(d,project.board));
     for(const b of bars) rectangles.set(b.id,b);
     for(const p of E.allEndpoints(project)) {
+      if (p.kind === "consumer") {
+        const rect = rectangles.get(deviceByConsumer.get(p.ownerId));
+        outlets.set(E.endpointKey(p), rect ? rect.x + rect.width / 2 : null);
+        continue;
+      }
       const r=rectangles.get(p.ownerId); if(!r) continue;
       let x=r.x+r.width*(p.x??.5), y=r.y+(p.side==="top"?0:p.side==="bottom"?r.height:r.height*(p.y??.5));
+      if (p.side === "left") x = r.x;
+      if (p.side === "right") x = r.x + r.width;
       if(p.kind==="busbar"){
         const bar=project.busbars.find(v=>v.id===p.ownerId), t=(Number(p.portId)-.5)/bar.terminals;
         const vertical=["left","right"].includes(bar.zone);
@@ -3574,24 +3585,51 @@ const Floor3DDrawing = (() => {
       }
       ports.set(E.endpointKey(p),{x,y,port:p});
     }
-    return {board, ports, rectangles, leftMm:M.assemblyViewport(project).leftMm, scale:42/board.pitchMm};
+    const rects = [...rectangles.values()];
+    const boundary = {
+      top: Math.min(0, ...rects.map((r) => r.y)),
+      bottom: Math.max(board.heightMm, ...rects.map((r) => r.y + r.height)),
+      left: Math.min(0, ...rects.map((r) => r.x)),
+      right: Math.max(board.widthMm, ...rects.map((r) => r.x + r.width))
+    };
+    return {board, ports, outlets, rectangles, boundary, exit: project.board.cableExit === "top" ? boundary.top : boundary.bottom,
+      leftMm:M.assemblyViewport(project).leftMm, scale:42/board.pitchMm};
+  }
+  function ortho(points) {
+    const path = [points[0]];
+    for (const point of points.slice(1)) {
+      const last = path.at(-1);
+      if (last.x !== point.x && last.y !== point.y) path.push({ x: point.x, y: last.y });
+      if (last.x !== point.x || last.y !== point.y) path.push(point);
+    }
+    return path;
   }
   function wirePath(wire, scene, i=0) {
     if(!wire.from||!wire.to) return [];
-    const a=scene.ports.get(E.endpointKey(wire.from)), b=scene.ports.get(E.endpointKey(wire.to));
-    if(!a||!b) return [];
+    const from = E.endpointKey(wire.from), to = E.endpointKey(wire.to);
+    const a=scene.ports.get(from), b=scene.ports.get(to);
     const distance=(15+i%5*3)/scene.scale;
     function stub(p){const s=p.port.side;return {x:p.x+(s==="left"?-distance:s==="right"?distance:0), y:p.y+(s==="bottom"?distance:s==="top"?-distance:0)};}
+    const viaPoints = (wire.points || []).map((p) => ({ x: p.x / scene.scale, y: p.y / scene.scale }));
+    if (!a || !b) {
+      const real = a || b, outlet = a ? to : from;
+      if (!real || !scene.outlets.has(outlet)) return [];
+      const boundary = scene.boundary, start = stub(real);
+      const bounded = (p) => ({
+        x: Math.max(boundary.left, Math.min(boundary.right, p.x)),
+        y: Math.max(boundary.top, Math.min(boundary.bottom, p.y))
+      });
+      // A consumer symbol is schematic. Its lead ends at the physical cabinet exit.
+      const route = a ? viaPoints : viaPoints.reverse();
+      const inside = route.filter((p) => p.x >= boundary.left && p.x <= boundary.right && p.y >= boundary.top && p.y <= boundary.bottom);
+      const path = ortho([real, bounded(start), ...inside, { x: scene.outlets.get(outlet) ?? real.x, y: scene.exit }]);
+      return a ? path : path.reverse();
+    }
     const start=stub(a), end=stub(b); let via;
-    if(wire.points?.length) via=wire.points.map(p=>({x:p.x/scene.scale,y:p.y/scene.scale}));
+    if(viaPoints.length) via=viaPoints;
     else if(a.port.side===b.port.side&&Math.abs(a.y-b.y)<3.5) via=[{x:b.x,y:start.y}];
     else {const x=scene.leftMm+(5+i%5*3)/scene.scale; via=[{x,y:start.y},{x,y:end.y}];}
-    const path=[a];
-    for(const p of [start,...via,end,b]){
-      const last=path.at(-1); if(last.x!==p.x&&last.y!==p.y) path.push({x:p.x,y:last.y});
-      if(last.x!==p.x||last.y!==p.y) path.push(p);
-    }
-    return path;
+    return ortho([a, start, ...via, end, b]);
   }
   function lengths(project) {
     const scene=layout(project), allowance=Number(project.wireEndAllowanceMm??50);
@@ -3599,12 +3637,13 @@ const Floor3DDrawing = (() => {
       if(wire.lengthM>0) return [wire.id,{m:Number(wire.lengthM),origin:"measured"}];
       const path=wirePath(wire,scene,index);
       if(path.length<2) return [wire.id,{m:null,origin:"unknown"}];
-      let mm=2*allowance;
+      const outgoing = [wire.from, wire.to].some((ref) => ref.kind === "consumer");
+      let mm=(outgoing ? 1 : 2)*allowance;
       path.slice(1).forEach((p,i)=>{ mm+=Math.abs(p.x-path[i].x)+Math.abs(p.y-path[i].y); });
-      return [wire.id,{m:Math.ceil(mm)/1000,origin:"estimated"}];
+      return [wire.id,{m:Math.ceil(mm - 1e-7)/1000,origin:outgoing ? "exit" : "estimated"}];
     }));
   }
-  const origins={measured:"Заміряно",estimated:"Розраховано",unknown:"Не визначено"};
+  const origins={measured:"Заміряно",estimated:"Розраховано",exit:"До виходу зі щита (оцінка)",unknown:"Не визначено"};
   const catalogueSource="https://library.e.abb.com/public/93def4864247415aa823de9fb426d564/2CKA000001A1837_Planungshandbuch_ABB.pdf";
   function catalogue(device) {
     const geometry=device.geometryId;
@@ -3716,17 +3755,28 @@ const Floor3DDrawing = (() => {
     const byId = (options) => new Map(levels.flatMap(floorPlan =>
       F.branches({ ...project, floorPlan }, options).map((device) => [device.id, device])));
     const devices = byId({ includeExcluded: true });
-    const cables = group((floor?.circuits || []).map((c) => ({ kind: "cable", ...profile(devices.get(c.deviceId) || {}), label: c.label, segments: c.legs.length, installedM: c.installedM, reserveM: c.reserveM, purchaseM: c.purchaseM, complete: !c.incomplete })));
+    const cables = group((floor?.circuits || []).map((c) => ({ kind: "cable", ...profile(devices.get(c.deviceId) || {}), label: c.label, segments: c.legs.length, installedM: c.installedM, reserveM: c.reserveM, purchaseM: c.purchaseM, complete: !c.incomplete, estimated: c.estimated && !c.incomplete })));
     const measured = project.wires?.length ? I.lengths(project) : new Map();
     const wires = group((project.wires || []).map((w) => {
       const result = positive(w.lengthM) ? {m:Number(w.lengthM),origin:"measured"} : measured.get(w.id);
-      return {kind:"wire",type:text(w.wireType),color:text(w.color),cores:1,section:positive(w.section)?Number(w.section):null,material:w.material==="Al"?"Al":"Cu",label:w.label,segments:1,installedM:result?.m||0,reserveM:0,purchaseM:result?.m||0,complete:result?.m>0,estimated:result?.origin==="estimated"};
+      return {kind:"wire",type:text(w.wireType),color:text(w.color),cores:1,section:positive(w.section)?Number(w.section):null,material:w.material==="Al"?"Al":"Cu",label:w.label,segments:1,installedM:result?.m||0,reserveM:0,purchaseM:result?.m||0,complete:result?.m>0,estimated:result?.origin==="estimated"||result?.origin==="exit"};
     }));
     const profiles = Array.from(byId().values(), (d) => ({ id: d.id, label: d.label, name: d.name, ...profile(d) }));
-    return { hasPlan: Boolean(floor), cables, cableTotals: totals(cables), wires, wireTotals: totals(wires), profiles };
+    return { hasPlan: Boolean(floor), unassigned: floor?.unassigned?.length || 0, cables, cableTotals: totals(cables), wires, wireTotals: totals(wires), profiles };
+  }
+  function measurementRows(report) {
+    return [
+      { kind: "wire", label: "Проводи в щиті", rows: report.wires, total: report.wireTotals, available: true, partial: report.wireTotals.missing > 0 },
+      { kind: "cable", label: "Кабелі по приміщеннях", rows: report.cables, total: report.cableTotals, available: report.hasPlan, partial: report.cableTotals.missing > 0 || report.unassigned > 0 }
+    ].map(({ kind, label, rows, total, available, partial }) => {
+      const known = available && (!partial || total.circuits > total.missing);
+      return { kind, label, available, partial, estimated: rows.some((row) => row.estimatedCount > 0), installedM: known ? total.installedM : null,
+        reserveM: known ? total.reserveM : null, purchaseM: known ? total.purchaseM : null };
+    });
   }
   function csvRows(report, colors = {}, { includeWires = true } = {}) {
     const rows = [], color = (key) => colors[key]?.label || key || "Не задано";
+    if (includeWires) rows.push([], ["Метраж проєкту"], ...measurementTable(report));
     const add = (title, groups, sum) => {
       rows.push([], [title], ["Тип", "Колір", "Жил", "Переріз, мм²", "Матеріал", "Кола / проводи", "Відомих ділянок", "Без запасу, м", "Запас, м", "Закупівля, м", "Неповних позицій"]);
       groups.forEach((g) => { const unknown = g.missing > 0 && g.missing === g.circuits; rows.push([g.type || "Тип не задано", color(g.color), g.cores, g.section ?? "", g.material, g.labels.join(", "), g.segments, unknown ? "" : g.installedM, unknown ? "" : g.reserveM, unknown ? "" : g.purchaseM, g.missing]); });
@@ -3738,7 +3788,13 @@ const Floor3DDrawing = (() => {
     if (includeWires) add("Монтажні проводи · заміри й оцінки", report.wires, report.wireTotals);
     return rows;
   }
-  return { profile, calculate, csvRows };
+  function measurementTable(report) {
+    return [["Зона прокладання", "Без запасу, м", "Запас, м", "Закупівля, м", "Стан"],
+      ...measurementRows(report).map((row) => [row.label, row.installedM, row.reserveM, row.purchaseM,
+        !row.available ? "План відсутній" : row.partial ? "Неповний метраж" : row.estimated ? "Розраховано" : ""])
+    ];
+  }
+  return { profile, calculate, csvRows, measurementRows, measurementTable };
 });
 
 ;
@@ -3746,6 +3802,15 @@ const Floor3DDrawing = (() => {
 const Cables = PanelCableReport;
 const cableNumber = (value) => new Intl.NumberFormat("uk-UA", { maximumFractionDigits: 3 }).format(value);
 const cableColorLabel = (value) => E.COLORS[value]?.label || value || "Не задано";
+function takeoffSummaryMarkup(report) {
+  return `<dl class="takeoff-summary" aria-label="Метраж проєкту">${Cables.measurementRows(report).map((row) => {
+    const mark = row.partial ? "≥ " : row.estimated ? "≈ " : "";
+    const length = row.installedM == null ? row.available ? "Довжини не визначені" : "Побудуйте план для розрахунку метражу" :
+      `${mark}${cableNumber(row.installedM)} м`;
+    const purchase = row.kind === "cable" && row.purchaseM !== null ? `${"До закупівлі"} · ${row.partial ? "≥ " : ""}${cableNumber(row.purchaseM)} м` : "";
+    return `<div data-takeoff="${row.kind}"><dt>${row.label}</dt><dd>${length}</dd>${purchase ? `<small>${purchase}</small>` : ""}</div>`;
+  }).join("")}</dl>`;
+}
 function cableGroupTable(rows, sum, kind) {
   const title = kind === "wire" ? "Монтажні проводи" : "Кабелі приміщень";
   const amount = (row, key) => row.missing === row.circuits ? "—" : `${cableNumber(row[key])} м`;
@@ -3758,7 +3823,10 @@ function cableSummaryMarkup(report, { includeWires = true, settingsOpen = false 
 }
 function renderBomCables() {
   const target = $("#bomCableReport"), settingsOpen = target.querySelector("[data-cable-settings]")?.open;
-  target.innerHTML = cableSummaryMarkup(Cables.calculate(project), { settingsOpen });
+  const report = Cables.calculate(project);
+  $("#bomLengthSummary").innerHTML = takeoffSummaryMarkup(report);
+  target.innerHTML = cableSummaryMarkup(report, { settingsOpen }) +
+    '<p class="floor-footnote">Відводи до споживачів у щиті оцінюються до вибраного виходу. Кабелі по приміщеннях рахуються від точки щита на плані.</p>';
 }
 function updateCableProfile(event) {
   const input = event.target, field = input.dataset.cableField;
@@ -4531,7 +4599,7 @@ function renderWiringInspector() {
     $("#wireEndAllowance").value = project.wireEndAllowanceMm ?? 50;
     $("#wireLengthInput").value = wire.lengthM ?? "";
     const takeoff=PanelInstallation.lengths(project).get(wire.id);
-    $("#wireLengthInput").placeholder = takeoff.origin === "estimated" ? `≈ ${takeoff.m} м` : "—";
+    $("#wireLengthInput").placeholder = takeoff.m !== null ? `≈ ${cableNumber(takeoff.m)} м` : "—";
     fillColorSelect($("#wireColorInput"), wire.potential, wire.color);
   }
   if (bar) {
@@ -6491,6 +6559,7 @@ function initFloor3D() {
   const level = $("#floor3dLevel"), room = $("#floor3dRoom"), circuit = $("#floor3dCircuit");
   const pointPick = $("#floor3dPoint"), walls = $("#floor3dWalls"), labels = $("#floor3dLabels");
   const pointDetails = $("#floor3dPointDetails"), status = $("#floor3dStatus");
+  const takeoff = $("#floor3dTakeoff");
   const topButton = $("#floor3dTop"), projection = $("#floor3dProjection");
   const defaultAngle = { azimuth: -.52, tilt: .68 };
   const state = { ...defaultAngle, zoom: 1, panX: 0, panY: 0, room: "", circuit: "", selected: "", walls: "cut", labels: true };
@@ -6596,6 +6665,7 @@ function initFloor3D() {
       $("#floor3dLevelField").classList.toggle("hidden", levels.length < 2);
       changeLevel(project.floorPlan);
       if (identifiablePoints().some((p) => p.id === floorSelectedId)) selectPoint(floorSelectedId);
+      takeoff.innerHTML = takeoffSummaryMarkup(Cables.calculate(project));
       setAngle(false);
       dialog.showModal();
       schedule();
@@ -6607,6 +6677,11 @@ function initFloor3D() {
     button.focus();
   });
   $("#floor3dClose").addEventListener("click", () => dialog.close());
+  $("#floor3dQuantityButton").addEventListener("click", () => {
+    dialog.close();
+    switchView("bom");
+    $("#bomLengthSummary").scrollIntoView({ block: "nearest" });
+  });
   level.addEventListener("change", () => {
     const next = levels.find((p) => (p.levelId || "main") === level.value);
     if (next) changeLevel(next);
@@ -7784,9 +7859,9 @@ const Install = PanelInstallation;
 const kitEsc = Install.esc;
 const purchaseStatus = {needed:"До замовлення",ordered:"Замовлено",received:"Отримано"};
 function workPlans() { return F.buildingPlans(project); }
-function purchaseRows() {
+function purchaseRows(quantities = Cables.calculate(project)) {
   const types = Object.fromEntries(COMPONENTS.map(c=>[c.type,c.name]));
-  return Install.materials(project,Cables.calculate(project),workPlans(),{...types,...F.TYPES});
+  return Install.materials(project,quantities,workPlans(),{...types,...F.TYPES});
 }
 function kitWireRows() {
   const takeoff=Install.lengths(project);
@@ -7796,7 +7871,7 @@ function kitTable(head,rows) {
   return `<table class="kit-table"><thead><tr>${head.map(c=>`<th>${kitEsc(c)}</th>`).join("")}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(v=>`<td>${kitEsc(v??"—")}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 }
 function numberedDrawing() {
-  const scene=Install.layout(project), bound=M.assemblyViewport(project), paths=[], heads=[];
+  const scene=Install.layout(project), bound=M.assemblyViewport(project), paths=[], heads=[], extents=[];
   const owners=new Map([...project.devices,...project.busbars].map(d=>[d.id,d])), tags=new Map();
   for(const wire of project.wires){
     for(const ref of [wire.from,wire.to]){const k=E.endpointKey(ref);if(!tags.has(k))tags.set(k,[]);tags.get(k).push(wire.label);}
@@ -7804,9 +7879,11 @@ function numberedDrawing() {
   const nodeRects=[...scene.rectangles].map(([id,r])=>`<g><rect x="${r.x}" y="${r.y}" width="${r.width}" height="${r.height}" rx="1.8" fill="#f0f2ef" stroke="#667977" stroke-width=".55"/><text x="${r.x+r.width/2}" y="${r.y+r.height/2}" text-anchor="middle" font-size="3.3">${kitEsc(owners.get(id)?.label)}</text></g>`).join("");
   project.wires.forEach((wire,i)=>{
     const pts=Install.wirePath(wire,scene,i);
-    if(pts.length)paths.push(`<polyline points="${pts.map(p=>`${p.x},${p.y}`).join(" ")}" fill="none" stroke="${E.COLORS[wire.color]?.hex||"#54626a"}" stroke-width=".65" stroke-linejoin="round"/>`);
+    if(pts.length){
+      extents.push(...pts.map(p=>p.y));
+      paths.push(`<polyline points="${pts.map(p=>`${p.x},${p.y}`).join(" ")}" fill="none" stroke="${E.COLORS[wire.color]?.hex||"#54626a"}" stroke-width=".65" stroke-linejoin="round"/>`);
+    }
   });
-  const extents=[];
   for(const [key,pt] of scene.ports){
     const marks=tags.get(key);if(!marks?.length)continue;
     const up=pt.port.side==="top",step=up?-1:1;
@@ -7844,6 +7921,8 @@ function printKit() {
   }
   if($("#kitAssembly").checked)output.push(sheet("Монтажна схема",numberedDrawing()));
   if($("#kitWires").checked){
+    const [head, ...totals] = Cables.measurementTable(Cables.calculate(project));
+    output.push(sheet("Метраж проєкту", kitTable(head, totals)));
     output.push(sheet("З’єднання",kitTable(["Провід","Від","До","Колір","Переріз, мм²","Довжина, м","Джерело довжини"],wires.map(w=>[w.label,w.from,w.to,w.color,w.section,w.m,Install.origins[w.origin]]))));
     if(project.floorPlan){const result=F.buildingReport(project);output.push(sheet("Кабельна відомість",kitTable(["Коло","Опис кола","Без запасу, м","Стояк, м","Запас, м","Закупівля, м"],result.circuits.map(c=>[c.label,c.name,c.incomplete?null:c.installedM,c.riserM||0,c.incomplete?null:c.reserveM,c.incomplete?null:c.purchaseM]))+result.errors.map(s=>`<p>${kitEsc(s)}</p>`).join("")));}
   }
@@ -7869,7 +7948,8 @@ function sumPurchases() {
 }
 function money(v){return new Intl.NumberFormat(document.documentElement.lang,{style:"currency",currency:"UAH"}).format(v);}
 function exportProcurement(){
-  const rows=purchaseRows(), header=["Матеріал","Одиниця","Кількість","Артикул","Постачальник","Ціна, грн","Сума, грн","Стан","Метраж"];
+  const report = Cables.calculate(project);
+  const rows=purchaseRows(report), header=["Матеріал","Одиниця","Кількість","Артикул","Постачальник","Ціна, грн","Сума, грн","Стан","Метраж"];
   const purchase = rows.map((row, index) => {
     const number = index + 2;
     const cents = amountCents(row);
@@ -7879,6 +7959,7 @@ function exportProcurement(){
   if(purchase.length) purchase.push(["Разом","","","","","",{formula:`SUM(G2:G${rows.length+1})`,value:purchaseSum(rows)}]);
   const sheets=[{name:"Закупівля",widths:[64,12,12,24,26,15,15,20,22],rows:[header,...purchase]},{name:"З’єднання",rows:[["Провід","Від","До","Переріз, мм²","Колір","Довжина, м","Джерело довжини"],...kitWireRows().map(w=>[w.label,w.from,w.to,w.section,w.color,w.m,Install.origins[w.origin]])]}];
   if(project.floorPlan)sheets.push({name:"Кабелі",rows:[["Коло","Назва","Без запасу, м","Стояк, м","Запас, м","Закупівля, м"],...F.buildingReport(project).circuits.map(c=>[c.label,c.name,c.incomplete?null:c.installedM,c.riserM||0,c.incomplete?null:c.reserveM,c.incomplete?null:c.purchaseM])]});
+  sheets.push({name:"Метраж проєкту", widths:[30,16,15,16,22], rows:Cables.measurementTable(report)});
   downloadBlob(PanelWorkbook(sheets),`${slugify(project.name)}.xlsx`,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
 }
 function openKit(tab="installer"){
@@ -8906,6 +8987,7 @@ function applyBoardSettings() {
     modulesPerRow: Number($("#boardModulesInput").value),
     ip: $("#boardIpInput").value,
     reserve: Math.max(0, Math.min(50, Number($("#boardReserveInput").value) || 0)),
+    cableExit: $("#boardCableExit").value,
     earthing: $("#boardEarthingInput").value,
     penSplit: $("#boardEarthingInput").value === "TN-C-S" && $("#boardPenSplitInput").checked,
   };
@@ -8914,7 +8996,11 @@ function applyBoardSettings() {
   }
   const draft = clone(project);
   draft.board = readMechanicalBoard(nextBoard);
-  const candidate = E.normalizeProject(M.repack(draft));
+  const priorGeometry = M.boardGeometry(project.board), nextGeometry = M.boardGeometry(draft.board);
+  const changedSlots = ["rows", "modulesPerRow"].some((key) => draft.board[key] !== project.board[key]);
+  const changedGeometry = ["pitchMm", "rowPitchMm", "leftMm", "firstRailMm", "widthMm", "heightMm"]
+    .some((key) => nextGeometry[key] !== priorGeometry[key]);
+  const candidate = E.normalizeProject(changedSlots || changedGeometry ? M.repack(draft) : draft);
   if (E.validate(candidate).some((issue) => issue.code === "comb-potential")) {
     toast("Цей розмір розділить апарати однієї гребінки між рейками. Спершу змініть гребінку.", "error"); return false;
   }
@@ -8937,6 +9023,7 @@ function openBoardSettings() {
   $("#boardModulesInput").value = project.board.modulesPerRow;
   $("#boardIpInput").value = project.board.ip;
   $("#boardReserveInput").value = project.board.reserve;
+  $("#boardCableExit").value = project.board.cableExit === "top" ? "top" : "bottom";
   $("#boardEarthingInput").value = project.board.earthing;
   $("#boardPenSplitInput").checked = project.board.penSplit;
   prepareMechanicalBoardForm();
